@@ -536,12 +536,25 @@ async function syncFreeAuditFromApi() {
         S.data.free_audit_visitors = data.leads;
         S.loaded.free_audit_visitors = true;
         delete S.errors.free_audit_visitors;
-        counts();
-        const curView = view();
-        if (curView === 'free-audit' || curView === 'freeaudit') {
-          render();
+      }
+    }
+
+    try {
+      const emailRes = await fetch('/api/admin/free-audit/email-logs', {
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      if (emailRes.ok) {
+        const emailData = await emailRes.json();
+        if (Array.isArray(emailData.logs)) {
+          S.data.free_audit_email_logs = emailData.logs;
         }
       }
+    } catch (_) {}
+
+    counts();
+    const curView = view();
+    if (curView === 'free-audit' || curView === 'freeaudit') {
+      render();
     }
   } catch (e) {
     console.warn('[syncFreeAuditFromApi] notice:', e);
@@ -1013,13 +1026,61 @@ function freeAuditPill(st) {
   return `<span class="pill ${t}">${esc(st || 'new')}</span>`;
 }
 
+function freeAuditQualityPill(q) {
+  const map = {
+    hot: 'good',
+    warm: 'info',
+    incomplete: 'warn',
+    spam_suspected: 'bad',
+    test: 'info'
+  };
+  const label = {
+    hot: '🔥 Hot Lead',
+    warm: '⚡ Warm Lead',
+    incomplete: '⏳ Incomplete',
+    spam_suspected: '🛡️ Spam Suspected',
+    test: '🧪 Test Lead'
+  }[q] || (q || 'Incomplete');
+  return `<span class="pill ${map[q] || 'info'}" style="font-size:0.72rem; padding:2px 8px;">${esc(label)}</span>`;
+}
+
+function freeAuditEmailPill(st) {
+  const map = {
+    sent: 'good',
+    pending: 'warn',
+    failed: 'bad',
+    skipped_duplicate: 'info'
+  };
+  const label = {
+    sent: '✓ Sent',
+    pending: '⏳ Pending',
+    failed: '⚠️ Failed',
+    skipped_duplicate: '↷ Duplicate'
+  }[st] || (st ? String(st).toUpperCase() : '—');
+  return `<span class="pill ${map[st] || 'info'}" style="font-size:0.72rem; padding:2px 8px;">${esc(label)}</span>`;
+}
+
 function freeAuditLeads() {
-  const u = S.ui['free-audit'] || { q: '', status: 'all', admin_status: 'all', property_type: 'all', pdf: 'all', contact: 'all', viewTab: 'trends', faRange: '14' };
+  const u = S.ui['free-audit'] || { q: '', status: 'all', admin_status: 'all', quality: 'all', property_type: 'all', pdf: 'all', contact: 'all', viewTab: 'qualified', faRange: '14' };
+  if (!u.viewTab) u.viewTab = 'qualified';
   S.ui['free-audit'] = u;
   const visitors = S.data.free_audit_visitors || [];
   const events = S.data.free_audit_events || [];
 
   const q = (u.q || '').trim().toLowerCase();
+
+  // Helper to check if a visitor qualifies as a usable lead
+  function isQualifiedLead(x) {
+    const hasName = Boolean((x.full_name || x.name || '').trim().length >= 2);
+    const hasContact = Boolean(x.mobile_e164 || x.mobile_number || x.phone || (x.email && x.email.includes('@')));
+    const completedStep1 = (Number(x.completed_step) >= 1) || (Array.isArray(x.completed_steps) && x.completed_steps.length > 0) || x.audit_status === 'completed';
+    const notSpam = !x.is_spam_suspected && x.lead_quality !== 'spam_suspected';
+    return hasName && hasContact && completedStep1 && notSpam;
+  }
+
+  const qualifiedList = visitors.filter(isQualifiedLead);
+  const incompleteList = visitors.filter(x => !isQualifiedLead(x));
+  const spamCount = visitors.filter(x => x.is_spam_suspected || x.lead_quality === 'spam_suspected').length;
 
   const totalVisitors = visitors.length;
   const started = visitors.filter(x => x.audit_status === 'started' || x.audit_status === 'in_progress' || x.audit_status === 'completed' || x.audit_status === 'abandoned').length;
@@ -1030,7 +1091,11 @@ function freeAuditLeads() {
   const contactRequests = visitors.filter(x => x.contact_requested).length;
   const whatsappClicks = visitors.filter(x => x.whatsapp_clicked).length;
 
-  const filtered = visitors.filter(x => {
+  // Choose the active list based on viewTab
+  const baseList = u.viewTab === 'incomplete' ? incompleteList : qualifiedList;
+
+  const filtered = baseList.filter(x => {
+    if (u.quality && u.quality !== 'all' && (x.lead_quality || 'incomplete') !== u.quality) return false;
     if (u.status !== 'all' && x.audit_status !== u.status) return false;
     if (u.admin_status !== 'all' && (x.admin_status || 'new') !== u.admin_status) return false;
     if (u.property_type !== 'all' && (x.property_type || '').toLowerCase() !== u.property_type.toLowerCase()) return false;
@@ -1039,7 +1104,11 @@ function freeAuditLeads() {
     if (u.contact === 'yes' && !x.contact_requested) return false;
     if (u.contact === 'no' && x.contact_requested) return false;
     if (q) {
-      const haystack = [x.full_name, x.name, x.mobile_number, x.mobile_country_code, x.mobile_e164, x.phone, x.email, x.property_city, x.city, x.property_country, x.country, x.property_locality, x.visitor_uuid, x.utm_source, x.utm_campaign, x.gclid, x.fbclid].filter(Boolean).join(' ').toLowerCase();
+      const haystack = [
+        x.full_name, x.name, x.mobile_number, x.mobile_country_code, x.mobile_e164, x.mobile_national_format,
+        x.phone, x.email, x.property_city, x.city, x.property_country, x.country, x.property_locality,
+        x.visitor_uuid, x.utm_source, x.utm_campaign, x.gclid, x.fbclid
+      ].filter(Boolean).join(' ').toLowerCase();
       if (!haystack.includes(q)) return false;
     }
     return true;
@@ -1061,24 +1130,30 @@ function freeAuditLeads() {
 
     <!-- Segmented Tab Selector -->
     <div class="chips" role="tablist" style="margin-bottom:18px">
-      <button class="chip" type="button" id="tab-fa-trends" aria-pressed="${u.viewTab !== 'leads'}">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:6px"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>D3 Audit Trends & Analytics
+      <button class="chip" type="button" id="tab-fa-qualified" aria-pressed="${u.viewTab === 'qualified'}">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:6px"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Qualified Leads <small style="background:var(--accent);color:#fff;padding:1px 6px;border-radius:999px;">${qualifiedList.length}</small>
       </button>
-      <button class="chip" type="button" id="tab-fa-leads" aria-pressed="${u.viewTab === 'leads'}">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:6px"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Leads & Visitor Pipeline <small>${visitors.length}</small>
+      <button class="chip" type="button" id="tab-fa-incomplete" aria-pressed="${u.viewTab === 'incomplete'}">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:6px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>All Visitors / Incomplete <small>${incompleteList.length}</small>
+      </button>
+      <button class="chip" type="button" id="tab-fa-trends" aria-pressed="${u.viewTab === 'trends'}">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:6px"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>D3 Audit Trends & Charts
+      </button>
+      <button class="chip" type="button" id="tab-fa-emails" aria-pressed="${u.viewTab === 'emails'}">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle;margin-right:6px"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>Email Logs <small style="background:var(--surface-3);padding:1px 6px;border-radius:999px;">${(S.data.free_audit_email_logs || []).length}</small>
       </button>
     </div>
 
     ${S.errors.free_audit_visitors ? `<div class="demo-bar" style="border-color:var(--bad);margin-bottom:16px">${esc(S.errors.free_audit_visitors)} <a class="btn btn--sm" href="#/setup">Open setup</a></div>` : ''}
 
     <div class="grid kpis" style="margin-bottom:16px">
-      ${kpi('Total Visitors', totalVisitors, started + ' started audit form')}
-      ${kpi('Audits Completed', completed, convRate + ' completion rate')}
-      ${kpi('Abandoned Audits', abandoned, 'partial leads captured')}
-      ${kpi('PDF Downloads', pdfDownloads, contactRequests + ' contact requests · ' + whatsappClicks + ' WA clicks')}
+      ${kpi('Total Ad Visits', totalVisitors, `${started} started form · ${qualifiedList.length} qualified leads`)}
+      ${kpi('Audits Completed', completed, `${convRate} completion rate`)}
+      ${kpi('Qualified Leads', qualifiedList.length, `${incompleteList.length} incomplete / anonymous visitors`)}
+      ${kpi('Conversions', (pdfDownloads + contactRequests + whatsappClicks), `${pdfDownloads} PDF · ${contactRequests} contact · ${whatsappClicks} WA`)}
     </div>
 
-    ${u.viewTab !== 'leads' ? `
+    ${u.viewTab === 'trends' ? `
       <!-- D3.js Charts Dashboard -->
       <div class="grid two" style="margin-bottom:18px; gap:16px;">
         <!-- Chart 1: Daily Trend -->
@@ -1131,94 +1206,254 @@ function freeAuditLeads() {
       </div>
     ` : ''}
 
-    <!-- Leads Table Section -->
-    <div class="card" style="margin-top:16px;">
-      <div class="toolbar" style="margin-bottom:12px">
-        <label class="search">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <span class="sr-only">Search leads</span>
-          <input id="q-fa" type="search" placeholder="Search name, phone, email, city, visitor UUID, campaign, UTM source…" value="${esc(u.q)}" autocomplete="off">
-        </label>
-      </div>
-
-      <div class="chips" role="group" style="margin-bottom:12px; flex-wrap:wrap;">
-        <span style="font-size:0.8rem; font-weight:600; color:var(--muted); align-self:center; margin-right:4px;">Audit:</span>
-        ${['all', 'completed', 'in_progress', 'abandoned', 'started'].map(st => `<button class="chip" type="button" data-fa-st="${st}" aria-pressed="${u.status === st}">${st === 'all' ? 'All' : st}<small>${st === 'all' ? visitors.length : visitors.filter(x => x.audit_status === st).length}</small></button>`).join('')}
-      </div>
-
-      <div class="chips" role="group" style="margin-bottom:16px; flex-wrap:wrap;">
-        <span style="font-size:0.8rem; font-weight:600; color:var(--muted); align-self:center; margin-right:4px;">Lead Status:</span>
-        ${['all', 'new', 'contacted', 'qualified', 'follow_up', 'won', 'lost'].map(ast => `<button class="chip" type="button" data-fa-ast="${ast}" aria-pressed="${u.admin_status === ast}">${ast === 'all' ? 'All' : ast}<small>${ast === 'all' ? visitors.length : visitors.filter(x => (x.admin_status || 'new') === ast).length}</small></button>`).join('')}
-      </div>
-
-      ${!S.loaded.free_audit_visitors ? '<p class="empty">Loading free audit leads…</p>' : filtered.length ? `
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Lead / Visitor</th>
-                <th>Location</th>
-                <th>Property</th>
-                <th>Yield Estimate</th>
-                <th>Audit Funnel</th>
-                <th>Admin Status</th>
-                <th>Quick Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${filtered.map(x => {
-                const leadName = x.full_name || x.name || x.visitor_uuid || 'Anonymous Visitor';
-                const leadPhone = x.mobile_e164 || x.mobile_number || x.phone || '';
-                const cleanDigits = leadPhone.replace(/\D/g, '');
-                const isNew = (x.admin_status || 'new') === 'new';
-                return `
-                <tr data-fa-lead="${esc(x.id || x.visitor_uuid)}" tabindex="0">
-                  <td class="lead-cell">
-                    ${isNew ? '<span class="pill new" style="color:var(--accent); border-color:var(--accent); font-size:0.7rem; padding:1px 6px; margin-bottom:4px; display:inline-block;">NEW</span>' : ''}
-                    <b style="font-weight:600; display:block;">${esc(leadName)}</b>
-                    ${leadPhone ? `<span style="color:var(--good); font-weight:500; font-size:0.82rem;">📞 ${esc(leadPhone)}</span>` : ''}
-                    <span class="sub">${esc(x.email || ('Source: ' + (x.utm_source || x.referrer_url || 'Direct')))}</span>
-                  </td>
-                  <td data-l="Location">
-                    ${esc(x.property_city || x.city || '—')}, ${esc(x.property_country || x.country || '')}
-                    <span class="sub">${esc(x.property_locality || '')}</span>
-                  </td>
-                  <td data-l="Property">
-                    ${esc(x.property_type || 'Property')} · ${esc(x.bedrooms || '—')}
-                    <span class="sub">${x.already_listed === 'Yes' ? 'Already listed' : 'Not listed'}</span>
-                  </td>
-                  <td data-l="Yield Estimate">
-                    <b>${x.redflag_revenue ? (x.currency || '₹') + Number(x.redflag_revenue).toLocaleString() : '—'}</b>
-                    <span class="sub">${x.uplift_percentage ? '+' + x.uplift_percentage + '% uplift' : 'Self: ' + (x.expected_revenue ? (x.currency || '₹') + Number(x.expected_revenue).toLocaleString() : '—')}</span>
-                  </td>
-                  <td data-l="Audit Funnel">
-                    ${freeAuditPill(x.audit_status || 'started')}
-                    <span class="sub">Step ${x.current_step || (x.audit_status === 'completed' ? 5 : 1)} of 5</span>
-                    <span class="sub">${x.pdf_downloaded ? '📄 PDF' : ''} ${x.contact_requested ? '📞 Contact' : ''} ${x.whatsapp_clicked ? '💬 WA' : ''} ${!x.pdf_downloaded && !x.contact_requested && !x.whatsapp_clicked ? ago(x.created_at) : ''}</span>
-                  </td>
-                  <td data-l="Admin Status">
-                    ${freeAuditPill(x.admin_status || 'new')}
-                  </td>
-                  <td data-l="Quick Actions" style="white-space:nowrap;">
-                    <div style="display:inline-flex; gap:6px; align-items:center;">
-                      ${cleanDigits ? `<a class="btn btn--sm" href="https://wa.me/${esc(cleanDigits)}?text=${encodeURIComponent('Hi ' + leadName + ', this is Red Flag Homes regarding your short-stay property earning audit.')}" target="_blank" rel="noopener" style="padding:4px 8px; font-size:0.75rem; color:#25D366; border-color:rgba(37,211,102,0.3);" title="WhatsApp Owner" onclick="event.stopPropagation();">💬 WA</a>` : ''}
-                      ${cleanDigits ? `<a class="btn btn--sm" href="tel:${esc(cleanDigits)}" style="padding:4px 8px; font-size:0.75rem;" title="Call Owner" onclick="event.stopPropagation();">📞</a>` : ''}
-                      <button class="btn btn--sm btn--red" type="button" data-fa-open="${esc(x.id || x.visitor_uuid)}" style="padding:4px 10px; font-size:0.75rem;">Details</button>
-                    </div>
-                  </td>
-                </tr>
-              `;}).join('')}
-            </tbody>
-          </table>
+    ${u.viewTab === 'emails' ? `
+      <!-- Email Notification Logs View -->
+      <div class="card" style="margin-top:16px;">
+        <div class="card-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+          <div>
+            <h2 style="font-size:1.15rem; font-weight:700; margin:0 0 4px;">Internal Free Audit Email Notifications</h2>
+            <p style="margin:0; font-size:0.84rem; color:var(--muted);">All automated sales alerts dispatched to redflagmmedia@gmail.com from hello@redflaghomes.in</p>
+          </div>
+          <button class="btn btn--sm" id="btn-fa-refresh-emails" type="button" style="display:inline-flex; align-items:center; gap:6px;">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>Refresh Logs
+          </button>
         </div>
-        <p class="count-line">${filtered.length} of ${visitors.length} leads</p>
-      ` : `<div class="card empty">${visitors.length ? 'No matching leads.' : 'No audit visitors recorded yet. Visits to /freeaudit will appear here automatically in real-time.'}</div>`}
-    </div>
+
+        <!-- Email status filters -->
+        <div class="chips" role="group" style="margin-bottom:16px; flex-wrap:wrap;">
+          <span style="font-size:0.8rem; font-weight:600; color:var(--muted); align-self:center; margin-right:4px;">Delivery Status:</span>
+          ${['all', 'sent', 'pending', 'failed', 'skipped_duplicate'].map(est => {
+            const allLogs = S.data.free_audit_email_logs || [];
+            const count = est === 'all' ? allLogs.length : allLogs.filter(l => l.email_status === est).length;
+            return `<button class="chip" type="button" data-fa-est="${est}" aria-pressed="${(u.emailStatus || 'all') === est}">${est === 'all' ? 'All' : est.replace(/_/g, ' ').toUpperCase()}<small>${count}</small></button>`;
+          }).join('')}
+        </div>
+
+        ${(() => {
+          const rawLogs = S.data.free_audit_email_logs || [];
+          const statusFiltered = rawLogs.filter(l => (u.emailStatus && u.emailStatus !== 'all') ? l.email_status === u.emailStatus : true);
+          if (!statusFiltered.length) {
+            return `<div class="card empty">${rawLogs.length ? 'No emails match this status filter.' : 'No email notifications have been dispatched yet. When a visitor views an estimate or submits a contact form, it will appear here.'}</div>`;
+          }
+          return `
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Lead / Recipient</th>
+                    <th>Trigger Event</th>
+                    <th>Subject</th>
+                    <th>Status</th>
+                    <th>Provider ID / Error</th>
+                    <th>Logged At (IST)</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${statusFiltered.map(l => {
+                    const visitor = (S.data.free_audit_visitors || []).find(v => v.visitor_uuid === l.visitor_uuid || v.id === l.visitor_uuid) || {};
+                    const leadName = visitor.full_name || visitor.name || l.visitor_uuid || 'Lead';
+                    return `
+                    <tr>
+                      <td class="lead-cell">
+                        <b>${esc(leadName)}</b>
+                        <span class="sub">${esc(l.email_to || 'redflagmmedia@gmail.com')}</span>
+                        <span class="sub" style="font-family:monospace; font-size:0.75rem;">UUID: ${esc(l.visitor_uuid || '—')}</span>
+                      </td>
+                      <td data-l="Trigger Event">
+                        <b>${esc((l.event_name || '').replace(/_/g, ' ').toUpperCase())}</b>
+                        <span class="sub">From: ${esc(l.email_from || 'hello@redflaghomes.in')}</span>
+                      </td>
+                      <td data-l="Subject" style="max-width:240px; font-size:0.85rem;">
+                        <b>${esc(l.email_subject || 'Free Audit Lead')}</b>
+                      </td>
+                      <td data-l="Status">
+                        ${freeAuditEmailPill(l.email_status)}
+                        ${l.retry_count ? `<span class="sub">Retries: ${l.retry_count}</span>` : ''}
+                      </td>
+                      <td data-l="Provider ID" style="font-size:0.8rem;">
+                        ${l.provider_message_id ? `<span style="font-family:monospace; color:var(--good);">${esc(l.provider_message_id)}</span>` : ''}
+                        ${l.error_message ? `<span style="color:var(--bad); font-size:0.75rem; display:block;">${esc(l.error_message)}</span>` : ''}
+                      </td>
+                      <td data-l="Logged At" title="${esc(full(l.sent_at || l.created_at))}">
+                        ${ago(l.sent_at || l.created_at)}
+                      </td>
+                      <td data-l="Actions">
+                        <button class="btn btn--sm" type="button" data-fa-resend-id="${esc(l.id)}" style="padding:4px 8px; font-size:0.75rem;">Resend</button>
+                      </td>
+                    </tr>
+                  `;}).join('')}
+                </tbody>
+              </table>
+            </div>
+            <p class="count-line">${statusFiltered.length} of ${rawLogs.length} notifications logged</p>
+          `;
+        })()}
+      </div>
+    ` : ''}
+
+    ${u.viewTab !== 'trends' && u.viewTab !== 'emails' ? `
+      <!-- Table Section -->
+      <div class="card" style="margin-top:16px;">
+        <div class="toolbar" style="margin-bottom:12px">
+          <label class="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="sr-only">Search leads</span>
+            <input id="q-fa" type="search" placeholder="Search name, mobile number, email, city, UTM source, campaign…" value="${esc(u.q)}" autocomplete="off">
+          </label>
+        </div>
+
+        <div class="chips" role="group" style="margin-bottom:12px; flex-wrap:wrap;">
+          <span style="font-size:0.8rem; font-weight:600; color:var(--muted); align-self:center; margin-right:4px;">Lead Quality:</span>
+          ${['all', 'hot', 'warm', 'incomplete', 'spam_suspected', 'test'].map(qst => {
+            const count = visitors.filter(x => (x.lead_quality || 'incomplete') === qst).length;
+            return `<button class="chip" type="button" data-fa-qst="${qst}" aria-pressed="${(u.quality || 'all') === qst}">${qst.replace(/_/g, ' ').toUpperCase()}<small>${qst === 'all' ? baseList.length : count}</small></button>`;
+          }).join('')}
+        </div>
+
+        <div class="chips" role="group" style="margin-bottom:12px; flex-wrap:wrap;">
+          <span style="font-size:0.8rem; font-weight:600; color:var(--muted); align-self:center; margin-right:4px;">Audit Status:</span>
+          ${['all', 'completed', 'in_progress', 'abandoned', 'started'].map(st => `<button class="chip" type="button" data-fa-st="${st}" aria-pressed="${u.status === st}">${st === 'all' ? 'All' : st.replace(/_/g, ' ').toUpperCase()}<small>${st === 'all' ? baseList.length : baseList.filter(x => x.audit_status === st).length}</small></button>`).join('')}
+        </div>
+
+        <div class="chips" role="group" style="margin-bottom:16px; flex-wrap:wrap;">
+          <span style="font-size:0.8rem; font-weight:600; color:var(--muted); align-self:center; margin-right:4px;">Admin Status:</span>
+          ${['all', 'new', 'contacted', 'qualified', 'follow_up', 'won', 'lost'].map(ast => `<button class="chip" type="button" data-fa-ast="${ast}" aria-pressed="${u.admin_status === ast}">${ast === 'all' ? 'All' : ast.replace(/_/g, ' ').toUpperCase()}<small>${ast === 'all' ? baseList.length : baseList.filter(x => (x.admin_status || 'new') === ast).length}</small></button>`).join('')}
+        </div>
+
+        ${!S.loaded.free_audit_visitors ? '<p class="empty">Loading leads…</p>' : filtered.length ? `
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>${u.viewTab === 'qualified' ? 'Qualified Owner & Contact' : 'Visitor & Status'}</th>
+                  <th>Property Location</th>
+                  <th>Property Specs</th>
+                  <th>Yield Projection</th>
+                  <th>Funnel Progress</th>
+                  <th>Quality & Admin</th>
+                  <th>Email Alert</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filtered.map(x => {
+                  const leadName = x.full_name || x.name || (u.viewTab === 'qualified' ? 'Lead' : 'Incomplete Visitor');
+                  const phoneE164 = x.mobile_e164 || x.mobile_number || x.phone || '';
+                  const cleanPhone = phoneE164.replace(/\D/g, '');
+                  const isNew = (x.admin_status || 'new') === 'new';
+                  const formattedPhone = x.mobile_national_format || phoneE164;
+
+                  return `
+                  <tr data-fa-lead="${esc(x.id || x.visitor_uuid)}" tabindex="0">
+                    <td class="lead-cell">
+                      <div style="display:flex; align-items:center; gap:6px; margin-bottom:4px;">
+                        ${freeAuditQualityPill(x.lead_quality || (isQualifiedLead(x) ? 'warm' : 'incomplete'))}
+                        ${isNew ? '<span class="pill new" style="color:var(--accent); border-color:var(--accent); font-size:0.68rem; padding:1px 5px;">NEW</span>' : ''}
+                      </div>
+                      <b style="font-weight:600; display:block; font-size:0.95rem;">${esc(leadName)}</b>
+                      ${phoneE164 ? `
+                        <div style="display:flex; align-items:center; gap:6px; margin-top:2px;">
+                          <a href="tel:${esc(phoneE164)}" style="color:var(--good); font-weight:600; font-size:0.85rem; text-decoration:none;" onclick="event.stopPropagation();">📞 ${esc(formattedPhone)}</a>
+                        </div>
+                      ` : '<span style="color:var(--muted); font-size:0.8rem;">No mobile entered</span>'}
+                      ${x.email ? `<div style="font-size:0.8rem; margin-top:2px;"><a href="mailto:${esc(x.email)}" style="color:var(--text-2); text-decoration:none;" onclick="event.stopPropagation();">✉️ ${esc(x.email)}</a></div>` : ''}
+                      <span class="sub">${esc(full(x.created_at || x.first_seen_at))}</span>
+                    </td>
+                    <td data-l="Location">
+                      <b>${esc(x.property_city || x.city || 'Location unselected')}</b>
+                      <span class="sub">${esc(x.property_locality || x.property_formatted_address || x.property_country || x.country || '')}</span>
+                    </td>
+                    <td data-l="Property Specs">
+                      <b>${esc(x.property_type || 'Property')}</b>
+                      <span class="sub">${esc(x.bedrooms || '—')}${x.max_guests ? ' · ' + esc(x.max_guests) + ' guests' : ''}</span>
+                      <span class="sub">${x.already_listed === 'Yes' ? 'Listed on short-stay' : 'Unlisted'}</span>
+                    </td>
+                    <td data-l="Yield Projection">
+                      <b>${x.redflag_revenue ? (x.currency || '₹') + Number(x.redflag_revenue).toLocaleString() + ' / mo' : '—'}</b>
+                      <span class="sub" style="color:var(--good); font-weight:600;">${x.uplift_percentage ? '+' + x.uplift_percentage + '% boost' : 'Self: ' + (x.expected_revenue ? (x.currency || '₹') + Number(x.expected_revenue).toLocaleString() : '—')}</span>
+                    </td>
+                    <td data-l="Funnel Progress">
+                      ${freeAuditPill(x.audit_status || 'started')}
+                      <span class="sub">Step ${x.current_step || (x.audit_status === 'completed' ? 5 : 1)} of 5</span>
+                      <div style="display:flex; gap:4px; margin-top:4px; font-size:0.75rem;">
+                        ${x.pdf_downloaded ? '<span style="background:var(--surface-3); padding:1px 5px; border-radius:4px;" title="PDF Downloaded">📄 PDF</span>' : ''}
+                        ${x.contact_requested ? '<span style="background:var(--surface-3); padding:1px 5px; border-radius:4px;" title="Contact Requested">📞 Call Req</span>' : ''}
+                        ${x.whatsapp_clicked ? '<span style="background:var(--surface-3); padding:1px 5px; border-radius:4px;" title="WhatsApp Clicked">💬 WA</span>' : ''}
+                      </div>
+                    </td>
+                    <td data-l="Quality & Admin">
+                      <div>${freeAuditPill(x.admin_status || 'new')}</div>
+                      <span class="sub" style="margin-top:4px;">Source: ${esc(x.utm_source || x.referrer_url || 'Direct')}</span>
+                      ${x.utm_campaign ? `<span class="sub">Campaign: ${esc(x.utm_campaign)}</span>` : ''}
+                    </td>
+                    <td data-l="Email Alert">
+                      ${freeAuditEmailPill(x.email_notification_status || (x.email_notification_sent_at ? 'sent' : 'pending'))}
+                      <span class="sub">${x.email_notification_sent_at ? ago(x.email_notification_sent_at) : (x.email_notification_status ? x.email_notification_status : 'Pending')}</span>
+                    </td>
+                    <td data-l="Actions" style="white-space:nowrap;">
+                      <div style="display:inline-flex; gap:6px; align-items:center;">
+                        ${cleanPhone ? `<a class="btn btn--sm" href="https://wa.me/${esc(cleanPhone)}?text=${encodeURIComponent('Hi ' + leadName + ', this is Red Flag Homes regarding your short-stay property earning audit for ' + (x.property_city || 'your property') + '.')}" target="_blank" rel="noopener" style="padding:4px 8px; font-size:0.75rem; color:#25D366; border-color:rgba(37,211,102,0.3);" title="WhatsApp Owner" onclick="event.stopPropagation();">💬 WA</a>` : ''}
+                        ${cleanPhone ? `<a class="btn btn--sm" href="tel:${esc(cleanPhone)}" style="padding:4px 8px; font-size:0.75rem;" title="Call Owner" onclick="event.stopPropagation();">📞</a>` : ''}
+                        <button class="btn btn--sm btn--red" type="button" data-fa-open="${esc(x.id || x.visitor_uuid)}" style="padding:4px 10px; font-size:0.75rem;">Details</button>
+                      </div>
+                    </td>
+                  </tr>
+                `;}).join('')}
+              </tbody>
+            </table>
+          </div>
+          <p class="count-line">${filtered.length} of ${baseList.length} records</p>
+        ` : `<div class="card empty">${baseList.length ? 'No matching records found for this filter.' : (u.viewTab === 'qualified' ? 'No qualified leads yet. Visitors completing Step 1 will appear here with full contact info.' : 'No incomplete visits recorded.')}</div>`}
+      </div>
+    ` : ''}
   `;
 
   // Bind tab navigation events
+  $('#tab-fa-qualified')?.addEventListener('click', () => { u.viewTab = 'qualified'; render(); });
+  $('#tab-fa-incomplete')?.addEventListener('click', () => { u.viewTab = 'incomplete'; render(); });
   $('#tab-fa-trends')?.addEventListener('click', () => { u.viewTab = 'trends'; render(); });
-  $('#tab-fa-leads')?.addEventListener('click', () => { u.viewTab = 'leads'; render(); });
+  $('#tab-fa-emails')?.addEventListener('click', () => { u.viewTab = 'emails'; render(); });
+
+  $$('[data-fa-est]').forEach(b => {
+    b.addEventListener('click', () => {
+      u.emailStatus = b.dataset.faEst;
+      render();
+    });
+  });
+
+  $('#btn-fa-refresh-emails')?.addEventListener('click', async () => {
+    await syncFreeAuditFromApi();
+    toast('Email Logs Refreshed', 'Latest notification delivery states updated');
+  });
+
+  $$('[data-fa-resend-id]').forEach(b => {
+    b.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const notifId = b.dataset.faResendId;
+      b.disabled = true;
+      b.textContent = 'Resending…';
+      try {
+        const token = await idToken();
+        const res = await fetch(`/api/admin/free-audit/email-logs/${encodeURIComponent(notifId)}/resend`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + token }
+        });
+        if (res.ok) {
+          toast('Notification Resent', 'Email dispatched to redflagmmedia@gmail.com');
+          await syncFreeAuditFromApi();
+        } else {
+          const err = await res.json();
+          toast('Resend Failed', err.error || 'Server error');
+        }
+      } catch (err) {
+        toast('Resend Failed', err.message);
+      } finally {
+        b.disabled = false;
+        b.textContent = 'Resend';
+      }
+    });
+  });
 
   $$('[data-fa-range]').forEach(b => {
     b.addEventListener('click', () => {
@@ -1228,6 +1463,7 @@ function freeAuditLeads() {
   });
 
   $('#q-fa')?.addEventListener('input', e => { u.q = e.target.value; render(); });
+  $$('[data-fa-qst]').forEach(b => b.addEventListener('click', () => { u.quality = b.dataset['faQst']; render(); }));
   $$('[data-fa-st]').forEach(b => b.addEventListener('click', () => { u.status = b.dataset['faSt']; render(); }));
   $$('[data-fa-ast]').forEach(b => b.addEventListener('click', () => { u.admin_status = b.dataset['faAst']; render(); }));
   $('#fa-csv')?.addEventListener('click', () => {
@@ -1656,6 +1892,7 @@ async function openFreeAuditLeadDetail(id) {
   let x = visitors.find(v => (v.id === id || v.visitor_uuid === id)) || { id, visitor_uuid: id };
 
   let leadEvents = (S.data.free_audit_events || []).filter(e => e.visitor_uuid === (x.visitor_uuid || x.id));
+  let leadEmailLogs = (S.data.free_audit_email_logs || []).filter(l => l.visitor_uuid === (x.visitor_uuid || x.id));
 
   // Fetch fresh lead details & events from backend API
   try {
@@ -1674,6 +1911,9 @@ async function openFreeAuditLeadDetail(id) {
         if (Array.isArray(payload.events)) {
           leadEvents = payload.events;
         }
+        if (Array.isArray(payload.email_logs)) {
+          leadEmailLogs = payload.email_logs;
+        }
       }
     }
   } catch (e) {
@@ -1691,7 +1931,13 @@ async function openFreeAuditLeadDetail(id) {
     <div class="drawer-top">
       <div>
         <h2 id="d-title">${esc(leadName)}</h2>
-        <p>${esc(x.property_city || x.city || 'Unknown Location')} · ${freeAuditPill(x.admin_status || 'new')}</p>
+        <p style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px;">
+          <span>${esc(x.property_city || x.city || 'Unknown Location')}</span>
+          <span>·</span>
+          ${freeAuditQualityPill(x.lead_quality || (x.mobile_e164 ? 'warm' : 'incomplete'))}
+          ${x.is_spam_suspected ? '<span class="pill bad" style="font-size:0.7rem;padding:2px 6px;">⚠️ Spam Suspected</span>' : ''}
+          ${freeAuditPill(x.admin_status || 'new')}
+        </p>
       </div>
       <button class="btn btn--icon" type="button" id="d-close" aria-label="Close">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg>
@@ -1706,15 +1952,18 @@ async function openFreeAuditLeadDetail(id) {
 
     <!-- Owner Contact & Lead Capture Info -->
     <div class="card" style="margin-bottom:16px; border-left:3px solid var(--accent);">
-      <h3>Owner Contact Details (Captured at Step 1)</h3>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <h3 style="margin:0;">Owner Contact Details (Captured at Step 1)</h3>
+        <div>${freeAuditQualityPill(x.lead_quality || (x.mobile_e164 ? 'warm' : 'incomplete'))}</div>
+      </div>
       <dl class="facts">
         <dt>Full Name</dt><dd><b>${esc(x.full_name || x.name || '—')}</b></dd>
         <dt>Mobile Number</dt><dd><b>${esc(rawPhone || '—')}</b></dd>
         <dt>Dial Code</dt><dd>${esc(x.mobile_country_code || '+91')}</dd>
-        <dt>E.164 Format</dt><dd style="font-family:monospace">${esc(x.mobile_e164 || rawPhone || '—')}</dd>
-        <dt>Phone Verified</dt><dd>${x.phone_verified ? '<span class="pill good">Verified</span>' : '<span class="pill warn">Unverified</span>'}</dd>
-        <dt>Email Address</dt><dd>${esc(x.email || '—')}</dd>
-        <dt>Preferred Time</dt><dd>${esc(x.preferred_time || x.time || 'Anytime')}</dd>
+        <dt>E.164 Format</dt><dd style="font-family:monospace; color:var(--good); font-weight:600;">${esc(x.mobile_e164 || rawPhone || '—')}</dd>
+        <dt>National Format</dt><dd>${esc(x.mobile_national_format || '—')}</dd>
+        <dt>Email Address</dt><dd><b>${esc(x.email || '—')}</b></dd>
+        <dt>Lead Quality</dt><dd>${freeAuditQualityPill(x.lead_quality || 'incomplete')} ${x.is_spam_suspected ? '<small style="color:var(--bad); margin-left:6px;">(Spam Filter Triggered)</small>' : ''}</dd>
         <dt>Consent Marketing</dt><dd>${x.consent_marketing ? 'Yes (Opted In)' : 'No'}</dd>
       </dl>
     </div>
@@ -1810,6 +2059,43 @@ async function openFreeAuditLeadDetail(id) {
       ` : '<p class="empty" style="padding:12px;">No recorded events for this session.</p>'}
     </div>
 
+    <!-- Internal Sales Alerts History -->
+    <div class="card" style="margin-bottom:16px; border-left:3px solid #b91c1c;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
+        <h3 style="margin:0;">Sales Email Alerts (redflagmmedia@gmail.com)</h3>
+        <button class="btn btn--sm btn--red" id="btn-d-send-alert" type="button" style="font-size:0.75rem; padding:3px 8px;">
+          Send Email Alert Now
+        </button>
+      </div>
+      ${leadEmailLogs && leadEmailLogs.length ? `
+        <ul class="mini">
+          ${leadEmailLogs.map(l => `
+            <li>
+              <div class="t">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                  <b>${esc(l.email_subject || 'Sales Lead Alert')}</b>
+                  ${freeAuditEmailPill(l.email_status)}
+                </div>
+                <small style="display:block; color:var(--text-2); margin-top:2px;">
+                  Event: <code>${esc(l.event_name)}</code> · To: ${esc(l.email_to)}
+                  ${l.provider_message_id ? ` · <span style="color:var(--good)">ID: ${esc(l.provider_message_id)}</span>` : ''}
+                  ${l.error_message ? ` · <span style="color:var(--bad)">${esc(l.error_message)}</span>` : ''}
+                </small>
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-top:4px;">
+                  <small style="color:var(--muted);">${esc(full(l.sent_at || l.created_at))}</small>
+                  <button class="btn btn--sm" type="button" data-fa-drawer-resend="${esc(l.id)}" style="padding:2px 6px; font-size:0.7rem;">Resend</button>
+                </div>
+              </div>
+            </li>
+          `).join('')}
+        </ul>
+      ` : `
+        <div style="font-size:0.82rem; color:var(--muted); padding:6px 0;">
+          No automated notification logs recorded yet for this visitor. Tap <b>Send Email Alert Now</b> to dispatch an email to the sales team immediately.
+        </div>
+      `}
+    </div>
+
     <!-- UTM Attribution & Technical Spec -->
     <div class="card" style="margin-bottom:16px;">
       <h3>Traffic Source & Ad Campaign Attribution</h3>
@@ -1846,6 +2132,65 @@ async function openFreeAuditLeadDetail(id) {
   $('#d-close')?.focus();
 
   $('#d-close')?.addEventListener('click', closeDrawer);
+
+  $('#btn-d-send-alert')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = 'Sending…';
+    try {
+      const res = await fetch('/api/free-audit/notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          visitor_uuid: x.visitor_uuid || x.id,
+          event_name: 'admin_manual_alert',
+          force: true
+        })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        toast('Email Dispatched', 'Notification sent to redflagmmedia@gmail.com');
+        await syncFreeAuditFromApi();
+        openFreeAuditLeadDetail(x.visitor_uuid || x.id);
+      } else {
+        toast('Notification Skipped/Failed', data.message || data.error);
+      }
+    } catch (err) {
+      toast('Alert Failed', err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Send Email Alert Now';
+    }
+  });
+
+  $$('[data-fa-drawer-resend]').forEach(b => {
+    b.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const notifId = b.dataset.faDrawerResend;
+      b.disabled = true;
+      b.textContent = 'Resending…';
+      try {
+        const token = await idToken();
+        const res = await fetch(`/api/admin/free-audit/email-logs/${encodeURIComponent(notifId)}/resend`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + token }
+        });
+        if (res.ok) {
+          toast('Notification Resent', 'Dispatched to redflagmmedia@gmail.com');
+          await syncFreeAuditFromApi();
+          openFreeAuditLeadDetail(x.visitor_uuid || x.id);
+        } else {
+          const err = await res.json();
+          toast('Resend Failed', err.error || 'Server error');
+        }
+      } catch (err) {
+        toast('Resend Failed', err.message);
+      } finally {
+        b.disabled = false;
+        b.textContent = 'Resend';
+      }
+    });
+  });
 
   $('#d-fa-save')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;

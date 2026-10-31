@@ -15,8 +15,10 @@
     "firebase": "^12.19.0",
     "firebase-admin": "^14.5.0",
     "google-auth-library": "^11.2.0",
+    "libphonenumber-js": "^1.13.15",
     "nodemailer": "^10.1.1",
-    "pg": "^8.23.0"
+    "pg": "^8.23.0",
+    "resend": "^6.37.0"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1"

@@ -112,10 +112,21 @@
         "full_name": { "type": "string" },
         "email": { "type": "string" },
         "phone": { "type": "string" },
+        "mobile_raw": { "type": "string" },
         "mobile_number": { "type": "string" },
         "mobile_country_code": { "type": "string" },
         "mobile_e164": { "type": "string" },
+        "mobile_national_format": { "type": "string" },
         "phone_verified": { "type": "boolean" },
+        "property_place_id": { "type": "string" },
+        "property_formatted_address": { "type": "string" },
+        "property_latitude": { "type": "number" },
+        "property_longitude": { "type": "number" },
+        "property_region": { "type": "string" },
+        "property_postal_code": { "type": "string" },
+        "completed_steps": { "type": "number" },
+        "lead_quality": { "type": "string" },
+        "is_spam_suspected": { "type": "boolean" },
         "marketing_consent": { "type": "boolean" },
         "pdf_downloaded": { "type": "boolean" },
         "contact_requested": { "type": "boolean" },
@@ -140,6 +151,29 @@
         "created_at": { "type": "string" }
       },
       "required": ["visitor_uuid", "event_name"]
+    },
+    "FreeAuditEmailNotification": {
+      "title": "Free Audit Email Notification Log",
+      "description": "Internal sales team email notification records, delivery statuses, and provider tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "visitor_uuid": { "type": "string" },
+        "lead_id": { "type": "string" },
+        "event_name": { "type": "string" },
+        "email_to": { "type": "string" },
+        "email_from": { "type": "string" },
+        "email_subject": { "type": "string" },
+        "email_status": { "type": "string", "enum": ["pending", "sent", "failed", "skipped_duplicate"] },
+        "provider_message_id": { "type": "string" },
+        "error_message": { "type": "string" },
+        "retry_count": { "type": "number" },
+        "idempotency_key": { "type": "string" },
+        "sent_at": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["visitor_uuid", "event_name", "email_to", "email_status"]
     }
   },
   "firestore": {
@@ -167,6 +201,11 @@
       "path": "free_audit_events/{eventId}",
       "schema": "FreeAuditEvent",
       "description": "Audit funnel events and CTA tracking"
+    },
+    "free_audit_email_notifications": {
+      "path": "free_audit_email_notifications/{notificationId}",
+      "schema": "FreeAuditEmailNotification",
+      "description": "Audit email notification delivery logs and retry records"
     }
   }
 }

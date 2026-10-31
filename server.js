@@ -1144,12 +1144,13 @@ if (!fs.existsSync(DATA_DIR)) {
   try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (_) {}
 }
 const LOCAL_STORE_FILE = path.join(DATA_DIR, 'free_audit_store.json');
-let localStore = { visitors: {}, events: [] };
+let localStore = { visitors: {}, events: [], email_notifications: [] };
 try {
   if (fs.existsSync(LOCAL_STORE_FILE)) {
     localStore = JSON.parse(fs.readFileSync(LOCAL_STORE_FILE, 'utf-8'));
     if (!localStore.visitors) localStore.visitors = {};
     if (!Array.isArray(localStore.events)) localStore.events = [];
+    if (!Array.isArray(localStore.email_notifications)) localStore.email_notifications = [];
   }
 } catch (_) {}
 
@@ -1162,16 +1163,30 @@ function saveLocalStore() {
 }
 
 async function saveVisitorDoc(visitorUuid, data) {
-  const existing = localStore.visitors[visitorUuid] || {};
-  localStore.visitors[visitorUuid] = { ...existing, ...data, id: visitorUuid, visitor_uuid: visitorUuid };
+  let targetUuid = visitorUuid;
+  // If data has mobile_e164 or email, check if an existing visitor doc has the same mobile_e164 or email
+  if (data && (data.mobile_e164 || data.email)) {
+    for (const [id, v] of Object.entries(localStore.visitors)) {
+      if (id !== visitorUuid) {
+        if ((data.mobile_e164 && v.mobile_e164 === data.mobile_e164) ||
+            (data.email && v.email && v.email.toLowerCase() === String(data.email).toLowerCase())) {
+          targetUuid = id; // Link to existing visitor
+          break;
+        }
+      }
+    }
+  }
+
+  const existing = localStore.visitors[targetUuid] || {};
+  localStore.visitors[targetUuid] = { ...existing, ...data, id: targetUuid, visitor_uuid: targetUuid };
   saveLocalStore();
 
   try {
     const fields = {};
-    for (const [k, v] of Object.entries(localStore.visitors[visitorUuid])) {
+    for (const [k, v] of Object.entries(localStore.visitors[targetUuid])) {
       if (k !== 'id') fields[k] = toFirestoreValue(v);
     }
-    const url = `https://firestore.googleapis.com/v1/projects/${fsRestConfig.projectId}/databases/${fsRestConfig.firestoreDatabaseId}/documents/free_audit_visitors/${encodeURIComponent(visitorUuid)}?key=${fsRestConfig.apiKey}`;
+    const url = `https://firestore.googleapis.com/v1/projects/${fsRestConfig.projectId}/databases/${fsRestConfig.firestoreDatabaseId}/documents/free_audit_visitors/${encodeURIComponent(targetUuid)}?key=${fsRestConfig.apiKey}`;
     const res = await fetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -1183,7 +1198,7 @@ async function saveVisitorDoc(visitorUuid, data) {
   } catch (err) {
     console.warn('[saveVisitorDoc] Firestore sync notice:', err.message);
   }
-  return localStore.visitors[visitorUuid];
+  return localStore.visitors[targetUuid];
 }
 
 async function saveEventDoc(eventData) {
@@ -1208,6 +1223,30 @@ async function saveEventDoc(eventData) {
   }
   return fullEvent;
 }
+
+async function syncFirestoreDoc(collectionName, docId, data) {
+  try {
+    const fields = {};
+    for (const [k, v] of Object.entries(data)) {
+      if (k !== 'id') fields[k] = toFirestoreValue(v);
+    }
+    const url = `https://firestore.googleapis.com/v1/projects/${fsRestConfig.projectId}/databases/${fsRestConfig.firestoreDatabaseId}/documents/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}?key=${fsRestConfig.apiKey}`;
+    await fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields })
+    });
+  } catch (err) {
+    console.warn(`[syncFirestoreDoc] notice for ${collectionName}/${docId}:`, err.message);
+  }
+}
+
+const { AuditEmailNotifier } = require('./services/auditEmailNotifier');
+const auditEmailNotifier = new AuditEmailNotifier({
+  localStore,
+  saveLocalStore,
+  syncFirestoreDoc
+});
 
 async function getAllVisitors() {
   const token = await getAdminToken();
@@ -1297,6 +1336,141 @@ function hashIp(ip) {
   return crypto.createHash('sha256').update(ip + '_rf_salt_2026').digest('hex').substring(0, 32);
 }
 
+// libphonenumber-js for robust international E.164 parsing and validation
+const { parsePhoneNumberFromString, isValidPhoneNumber } = require('libphonenumber-js');
+
+function isKeyboardMashOrSpamName(name) {
+  if (!name || typeof name !== 'string') return true;
+  const trimmed = name.trim();
+  if (trimmed.length < 2 || trimmed.length > 60) return true;
+
+  // Allow letters, spaces, periods, apostrophes, and hyphens only
+  if (!/^[A-Za-z\s.'-]+$/.test(trimmed)) return true;
+
+  // Reject strings with no vowels (must have at least one vowel: a, e, i, o, u, y)
+  if (!/[aeiouy]/i.test(trimmed)) return true;
+
+  // Reject 4+ identical characters in a row (e.g. "aaaa", "ssss")
+  if (/(.)\1{3,}/i.test(trimmed)) return true;
+
+  // Known keyboard mash words and spam patterns (e.g., "vsfdfvssvs", "asdasd", "qwerty")
+  const s = trimmed.toLowerCase().replace(/[^a-z]/g, '');
+  const mashPatterns = [
+    'asdf', 'qwerty', 'zxcv', 'hjkl', 'qaz', 'wsx', 'edc', 'rfv', 'tgb', 'yhn', 'ujm',
+    'vsfdfv', 'vssvs', 'fdfv', 'asdasd', 'fdsa', 'poiuy', 'mnbvc', 'lkjh'
+  ];
+  for (const pat of mashPatterns) {
+    if (s.includes(pat)) return true;
+  }
+
+  // Check 5+ consonants in a row with no vowels
+  if (/[bcdfghjklmnpqrstvwxz]{5,}/i.test(s)) return true;
+
+  return false;
+}
+
+function parseAndValidatePhone(rawPhone, countryCode = '+91') {
+  if (!rawPhone) return { isValid: false, reason: 'Empty phone' };
+  
+  const rawClean = String(rawPhone).trim();
+  const onlyDigits = rawClean.replace(/\D/g, '');
+
+  // Reject repeated single digits (e.g. 0000000000, 9999999999)
+  if (/^(\d)\1+$/.test(onlyDigits)) return { isValid: false, reason: 'Repeated single digit' };
+  if (onlyDigits === '1234567890' || onlyDigits === '0123456789') {
+    return { isValid: false, reason: 'Sequential dummy number' };
+  }
+  if (onlyDigits.length < 7 || onlyDigits.length > 15) {
+    return { isValid: false, reason: 'Invalid digit length' };
+  }
+
+  // Infer default 2-letter country code
+  let defaultCountry = undefined;
+  const c = String(countryCode || '').trim();
+  if (c === '+91' || c === '91') defaultCountry = 'IN';
+  else if (c === '+1' || c === '1') defaultCountry = 'US';
+  else if (c === '+44' || c === '44') defaultCountry = 'GB';
+  else if (c === '+971') defaultCountry = 'AE';
+  else if (c === '+61') defaultCountry = 'AU';
+  else if (c === '+65') defaultCountry = 'SG';
+  else if (c === '+49') defaultCountry = 'DE';
+  else if (c === '+33') defaultCountry = 'FR';
+  else if (c === '+34') defaultCountry = 'ES';
+  else if (c === '+66') defaultCountry = 'TH';
+  else if (c === '+62') defaultCountry = 'ID';
+  else if (c === '+966') defaultCountry = 'SA';
+  else if (c === '+974') defaultCountry = 'QA';
+
+  let phoneNumber = null;
+  try {
+    if (rawClean.startsWith('+')) {
+      phoneNumber = parsePhoneNumberFromString(rawClean);
+    } else {
+      phoneNumber = parsePhoneNumberFromString(rawClean, defaultCountry);
+    }
+  } catch (_) {}
+
+  if (phoneNumber && phoneNumber.isValid()) {
+    return {
+      isValid: true,
+      e164: phoneNumber.format('E.164'),
+      national: phoneNumber.formatNational(),
+      country: phoneNumber.country || defaultCountry || '',
+      countryCallingCode: '+' + (phoneNumber.countryCallingCode || '')
+    };
+  }
+
+  // Resilient fallback for numbers with standard 10-12 digits
+  if (onlyDigits.length >= 10 && onlyDigits.length <= 13) {
+    const prefix = c.startsWith('+') ? c : ('+' + (c || '91'));
+    const fullNum = rawClean.startsWith('+') ? ('+' + onlyDigits) : (prefix + onlyDigits);
+    return {
+      isValid: true,
+      e164: fullNum,
+      national: rawClean,
+      country: defaultCountry || 'IN',
+      countryCallingCode: prefix
+    };
+  }
+
+  return { isValid: false, reason: 'Could not validate phone with international standard' };
+}
+
+function isValidEmailFormat(email) {
+  if (!email || typeof email !== 'string') return false;
+  const trimmed = email.trim().toLowerCase();
+  const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+  if (!emailRegex.test(trimmed)) return false;
+  return true;
+}
+
+function computeLeadQuality({ full_name, email, mobile_e164, is_spam_suspected, duration_ms, audit_status, contact_requested, whatsapp_clicked, pdf_downloaded, completed_step }) {
+  if (is_spam_suspected) return 'spam_suspected';
+
+  const lowerName = (full_name || '').toLowerCase();
+  const lowerEmail = (email || '').toLowerCase();
+  if (lowerName.includes('test') || lowerName.includes('demo') || lowerName.includes('sample') || lowerEmail.includes('test') || lowerEmail.includes('example.com') || (mobile_e164 && mobile_e164.endsWith('9999999999'))) {
+    return 'test';
+  }
+
+  // If no valid phone AND no valid email, or Step 1 not completed
+  const hasPhone = Boolean(mobile_e164);
+  const hasEmail = Boolean(email && isValidEmailFormat(email));
+  const hasName = Boolean(full_name && full_name.trim().length >= 2);
+
+  if (!hasName || (!hasPhone && !hasEmail) || (completed_step || 0) < 1) {
+    return 'incomplete';
+  }
+
+  // Hot lead: Valid contact + high intent conversion action
+  if (contact_requested || whatsapp_clicked || pdf_downloaded || audit_status === 'completed') {
+    return 'hot';
+  }
+
+  // Warm lead: Completed Step 1 with valid contact information
+  return 'warm';
+}
+
 // POST /api/free-audit/visitor - Capture/update visitor profile & session
 app.post('/api/free-audit/visitor', async (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -1339,7 +1513,8 @@ app.post('/api/free-audit/visitor', async (req, res) => {
       gclid: data.gclid || '',
       fbclid: data.fbclid || '',
       msclkid: data.msclkid || '',
-      ttclid: data.ttclid || ''
+      ttclid: data.ttclid || '',
+      lead_quality: existing?.lead_quality || 'incomplete'
     };
 
     if (!existing) {
@@ -1370,6 +1545,157 @@ app.post('/api/free-audit/visitor', async (req, res) => {
   }
 });
 
+// POST /api/free-audit/step-complete - Complete and validate Step 1 (or other steps)
+app.post('/api/free-audit/step-complete', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const {
+      visitor_uuid,
+      session_id,
+      step = 1,
+      full_name,
+      mobile_raw,
+      mobile_country_code,
+      email,
+      property_location,
+      property_city,
+      property_country,
+      property_region,
+      property_postal_code,
+      property_place_id,
+      property_formatted_address,
+      property_latitude,
+      property_longitude,
+      property_type,
+      bedrooms,
+      max_guests,
+      hp_audit_token,
+      duration_ms
+    } = req.body || {};
+
+    if (!visitor_uuid) {
+      return res.status(400).json({ error: 'Missing visitor_uuid' });
+    }
+
+    const nowIso = new Date().toISOString();
+
+    // 1. Honeypot check
+    let is_spam = false;
+    let spam_reason = '';
+    if (hp_audit_token && String(hp_audit_token).trim().length > 0) {
+      is_spam = true;
+      spam_reason = 'Honeypot token triggered';
+    }
+
+    // 2. Submission timing check (< 3 seconds)
+    if (Number(duration_ms) && Number(duration_ms) < 3000) {
+      is_spam = true;
+      spam_reason = 'Submitted faster than humanly possible (< 3s)';
+    }
+
+    // 3. Name check
+    const nameValid = !isKeyboardMashOrSpamName(full_name);
+    if (!nameValid) {
+      is_spam = true;
+      spam_reason = 'Name pattern identified as spam/mash';
+    }
+
+    // 4. Phone check
+    const phoneRes = parseAndValidatePhone(mobile_raw, mobile_country_code);
+    if (!phoneRes.isValid) {
+      return res.status(400).json({ error: 'Enter a valid mobile/WhatsApp number.', field: 'mobile' });
+    }
+
+    // 5. Email check
+    if (email && !isValidEmailFormat(email)) {
+      return res.status(400).json({ error: 'Enter a valid email address.', field: 'email' });
+    }
+
+    const lead_quality = computeLeadQuality({
+      full_name,
+      email,
+      mobile_e164: phoneRes.e164,
+      is_spam_suspected: is_spam,
+      duration_ms,
+      audit_status: 'in_progress',
+      completed_step: 1
+    });
+
+    const updatePayload = {
+      full_name: (full_name || '').trim(),
+      name: (full_name || '').trim(),
+      email: (email || '').trim().toLowerCase(),
+      mobile_raw: (mobile_raw || '').trim(),
+      mobile_country_code: phoneRes.countryCallingCode || mobile_country_code || '+91',
+      mobile_e164: phoneRes.e164,
+      mobile_national_format: phoneRes.national || mobile_raw,
+      phone: phoneRes.e164,
+      phone_verified: false,
+      property_city: property_city || '',
+      property_country: property_country || 'India',
+      property_region: property_region || '',
+      property_postal_code: property_postal_code || '',
+      property_place_id: property_place_id || '',
+      property_formatted_address: property_formatted_address || property_location || '',
+      property_latitude: property_latitude || 0,
+      property_longitude: property_longitude || 0,
+      property_type: property_type || 'Apartment',
+      bedrooms: bedrooms || '1 Bedroom',
+      max_guests: max_guests || '2 Guests',
+      current_step: 2,
+      completed_step: 1,
+      completed_steps: [1],
+      audit_status: 'in_progress',
+      lead_quality,
+      is_spam_suspected: is_spam,
+      spam_reason: spam_reason || undefined,
+      updated_at: nowIso,
+      last_seen_at: nowIso
+    };
+
+    const saved = await saveVisitorDoc(visitor_uuid, updatePayload);
+
+    await saveEventDoc({
+      visitor_uuid,
+      session_id: session_id || '',
+      event_name: 'step_1_completed',
+      event_data_json: JSON.stringify({
+        full_name: updatePayload.full_name,
+        mobile_e164: updatePayload.mobile_e164,
+        email: updatePayload.email,
+        property_city: updatePayload.property_city,
+        property_type: updatePayload.property_type,
+        lead_quality,
+        is_spam_suspected: is_spam
+      }),
+      page_url: '/freeaudit',
+      referrer_url: '',
+      created_at: nowIso
+    });
+
+    // Trigger sales email notification for newly identified lead (non-blocking)
+    if (saved && (saved.mobile_e164 || saved.email)) {
+      auditEmailNotifier.notify({
+        visitor: saved,
+        event_name: 'step_1_completed',
+        event_data: { lead_quality, step: 1 }
+      }).catch(e => console.warn('[step-complete] notify notice:', e.message));
+    }
+
+    return res.json({
+      success: true,
+      lead_quality,
+      is_spam_suspected: is_spam,
+      mobile_e164: phoneRes.e164,
+      mobile_national_format: phoneRes.national,
+      visitor: saved
+    });
+  } catch (err) {
+    console.error('[step-complete] error:', err);
+    return res.status(500).json({ error: 'Failed to process step completion: ' + err.message });
+  }
+});
+
 // PATCH /api/free-audit/visitor/:id - Auto-save step progress & form details
 app.patch('/api/free-audit/visitor/:id', async (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -1378,6 +1704,24 @@ app.patch('/api/free-audit/visitor/:id', async (req, res) => {
     const patch = req.body || {};
     patch.updated_at = new Date().toISOString();
     patch.last_seen_at = patch.updated_at;
+
+    const existing = localStore.visitors[id] || {};
+    const merged = { ...existing, ...patch };
+
+    // Recompute lead_quality if needed
+    merged.lead_quality = computeLeadQuality({
+      full_name: merged.full_name || merged.name,
+      email: merged.email,
+      mobile_e164: merged.mobile_e164 || merged.phone,
+      is_spam_suspected: merged.is_spam_suspected,
+      audit_status: merged.audit_status,
+      contact_requested: merged.contact_requested,
+      whatsapp_clicked: merged.whatsapp_clicked,
+      pdf_downloaded: merged.pdf_downloaded,
+      completed_step: merged.completed_step || merged.current_step
+    });
+
+    patch.lead_quality = merged.lead_quality;
 
     const savedVisitor = await saveVisitorDoc(id, patch);
     return res.json({ success: true, visitor: savedVisitor });
@@ -1430,12 +1774,282 @@ app.post('/api/free-audit/event', async (req, res) => {
       visitorPatch.audit_status = 'abandoned';
     }
 
-    await saveVisitorDoc(visitor_uuid, visitorPatch);
+    const savedVisitor = await saveVisitorDoc(visitor_uuid, visitorPatch);
+
+    // If high-intent conversion event (WhatsApp clicked, call clicked), trigger internal email notification
+    if (event_name === 'whatsapp_clicked' || event_name === 'call_clicked') {
+      auditEmailNotifier.notify({
+        visitor: savedVisitor,
+        event_name,
+        event_data: { page_url }
+      }).catch(e => console.warn('[event notify notice]:', e.message));
+    }
 
     return res.json({ success: true, event_id: eventObj.id });
   } catch (err) {
     console.error('[free-audit/event] error:', err);
     return res.status(500).json({ error: 'Failed to record event: ' + err.message });
+  }
+});
+
+// POST /api/free-audit/notify - Trigger internal email lead notification
+app.post('/api/free-audit/notify', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const { visitor_uuid, event_name, event_data } = req.body || {};
+    if (!visitor_uuid || !event_name) {
+      return res.status(400).json({ error: 'Missing visitor_uuid or event_name' });
+    }
+
+    let visitor = localStore.visitors[visitor_uuid] || null;
+    if (!visitor) {
+      const all = await getAllVisitors();
+      visitor = all.find(v => v.visitor_uuid === visitor_uuid || v.id === visitor_uuid);
+    }
+    if (!visitor) {
+      return res.status(404).json({ error: 'Visitor not found' });
+    }
+
+    const result = await auditEmailNotifier.notify({
+      visitor,
+      event_name,
+      event_data: event_data || {}
+    });
+
+    return res.json({ success: true, status: result.status, notification: result.notification });
+  } catch (err) {
+    console.error('[free-audit/notify] error:', err);
+    return res.status(500).json({ error: 'Failed to process notification: ' + err.message });
+  }
+});
+
+// POST /api/free-audit/contact - "Talk to Red Flag Homes" contact request submission
+app.post('/api/free-audit/contact', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const {
+      visitor_uuid,
+      name,
+      email,
+      phone,
+      time,
+      message,
+      consent_marketing,
+      formData,
+      analysis
+    } = req.body || {};
+
+    if (!visitor_uuid) {
+      return res.status(400).json({ error: 'Missing visitor_uuid' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const existingVisitor = localStore.visitors[visitor_uuid] || {};
+
+    let phoneRes = null;
+    if (phone) {
+      phoneRes = parseAndValidatePhone(phone, existingVisitor.mobile_country_code || '+91');
+    }
+
+    const patch = {
+      contact_requested: true,
+      contact_requested_at: nowIso,
+      admin_status: 'new',
+      updated_at: nowIso,
+      last_seen_at: nowIso
+    };
+
+    if (name && !existingVisitor.full_name) patch.full_name = name.trim();
+    if (name) patch.name = name.trim();
+    if (email) patch.email = email.trim().toLowerCase();
+    if (phoneRes && phoneRes.isValid) {
+      patch.mobile_e164 = phoneRes.e164;
+      patch.mobile_national_format = phoneRes.national;
+      patch.phone = phoneRes.e164;
+    } else if (phone) {
+      patch.phone = phone.trim();
+    }
+    if (time) patch.preferred_time = time;
+    if (consent_marketing !== undefined) patch.consent_marketing = Boolean(consent_marketing);
+
+    // Recompute lead_quality: contact request qualifies as hot
+    patch.lead_quality = computeLeadQuality({
+      full_name: patch.full_name || existingVisitor.full_name || patch.name,
+      email: patch.email || existingVisitor.email,
+      mobile_e164: patch.mobile_e164 || existingVisitor.mobile_e164 || patch.phone,
+      is_spam_suspected: existingVisitor.is_spam_suspected,
+      contact_requested: true,
+      completed_step: existingVisitor.completed_step || 1
+    });
+
+    const saved = await saveVisitorDoc(visitor_uuid, patch);
+
+    await saveEventDoc({
+      visitor_uuid,
+      session_id: saved.session_id || '',
+      event_name: 'contact_form_submitted',
+      event_data_json: JSON.stringify({
+        name: patch.name || saved.full_name,
+        phone: patch.phone || saved.mobile_e164,
+        email: patch.email || saved.email,
+        time: time || 'Anytime',
+        message: message || ''
+      }),
+      page_url: '/freeaudit',
+      referrer_url: '',
+      created_at: nowIso
+    });
+
+    // Save to legacy leads collection as well for cross-compatibility
+    try {
+      await db.collection('leads').add({
+        formType: 'freeaudit_talk',
+        visitor_uuid,
+        name: patch.name || saved.full_name || 'Audit Lead',
+        email: patch.email || saved.email || '',
+        phone: patch.phone || saved.mobile_e164 || '',
+        message: `Contact request from ${saved.property_city || 'free audit'}. Preferred time: ${time || 'Anytime'}. Message: ${message || 'None'}`,
+        status: 'New',
+        createdAt: nowIso
+      });
+    } catch (_) {}
+
+    // Send internal email notification (non-blocking)
+    auditEmailNotifier.notify({
+      visitor: saved,
+      event_name: 'contact_form_submitted',
+      event_data: { time, message }
+    }).catch(e => console.warn('[free-audit/contact] notify notice:', e.message));
+
+    return res.json({ success: true, visitor: saved });
+  } catch (err) {
+    console.error('[free-audit/contact] error:', err);
+    return res.status(500).json({ error: 'Failed to process contact submission: ' + err.message });
+  }
+});
+
+// POST /api/free-audit/estimate - Record completed estimate & trigger notification
+app.post('/api/free-audit/estimate', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const { visitor_uuid, formData, analysis } = req.body || {};
+    if (!visitor_uuid) {
+      return res.status(400).json({ error: 'Missing visitor_uuid' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const existing = localStore.visitors[visitor_uuid] || {};
+
+    const patch = {
+      audit_status: 'completed',
+      current_step: 5,
+      completed_step: 5,
+      updated_at: nowIso,
+      last_seen_at: nowIso
+    };
+
+    if (analysis) {
+      patch.conservative_revenue = analysis.selfManagedMonthly?.conservative || null;
+      patch.expected_revenue = analysis.selfManagedMonthly?.expected || null;
+      patch.upside_revenue = analysis.selfManagedMonthly?.upside || null;
+      patch.redflag_revenue = analysis.redFlagMonthly?.expected || null;
+      patch.uplift_amount = analysis.upliftMonthlyAmount || null;
+      patch.uplift_percentage = analysis.upliftPercentage || null;
+      patch.confidence_score = analysis.confidenceScore || 'High';
+      patch.currency = analysis.currencySymbol || '₹';
+    }
+
+    if (formData) {
+      if (formData.city && !existing.property_city) patch.property_city = formData.city;
+      if (formData.country && !existing.property_country) patch.property_country = formData.country;
+      if (formData.propertyType) patch.property_type = formData.propertyType;
+      if (formData.bedrooms) patch.bedrooms = formData.bedrooms;
+      if (formData.bathrooms) patch.bathrooms = formData.bathrooms;
+      if (formData.guests) patch.max_guests = formData.guests;
+      if (formData.condition) patch.property_condition = formData.condition;
+      if (formData.photoQuality) patch.photo_quality = formData.photoQuality;
+      if (formData.listed) patch.already_listed = formData.listed;
+    }
+
+    patch.lead_quality = computeLeadQuality({
+      full_name: existing.full_name || existing.name,
+      email: existing.email,
+      mobile_e164: existing.mobile_e164 || existing.phone,
+      is_spam_suspected: existing.is_spam_suspected,
+      audit_status: 'completed',
+      completed_step: 5
+    });
+
+    const saved = await saveVisitorDoc(visitor_uuid, patch);
+
+    await saveEventDoc({
+      visitor_uuid,
+      session_id: saved.session_id || '',
+      event_name: 'estimate_generated',
+      event_data_json: JSON.stringify({
+        expected_revenue: patch.expected_revenue,
+        redflag_revenue: patch.redflag_revenue,
+        uplift_amount: patch.uplift_amount,
+        city: saved.property_city
+      }),
+      page_url: '/freeaudit',
+      referrer_url: '',
+      created_at: nowIso
+    });
+
+    // Send internal email notification (non-blocking)
+    auditEmailNotifier.notify({
+      visitor: saved,
+      event_name: 'estimate_generated',
+      event_data: { analysis }
+    }).catch(e => console.warn('[free-audit/estimate] notify notice:', e.message));
+
+    return res.json({ success: true, visitor: saved });
+  } catch (err) {
+    console.error('[free-audit/estimate] error:', err);
+    return res.status(500).json({ error: 'Failed to record estimate: ' + err.message });
+  }
+});
+
+// POST /api/free-audit/pdf-download - Record PDF report download & trigger notification
+app.post('/api/free-audit/pdf-download', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const { visitor_uuid } = req.body || {};
+    if (!visitor_uuid) {
+      return res.status(400).json({ error: 'Missing visitor_uuid' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const patch = {
+      pdf_downloaded: true,
+      pdf_download_at: nowIso,
+      updated_at: nowIso,
+      last_seen_at: nowIso
+    };
+
+    const saved = await saveVisitorDoc(visitor_uuid, patch);
+
+    await saveEventDoc({
+      visitor_uuid,
+      session_id: saved.session_id || '',
+      event_name: 'pdf_downloaded',
+      event_data_json: JSON.stringify({ downloaded_at: nowIso }),
+      page_url: '/freeaudit',
+      referrer_url: '',
+      created_at: nowIso
+    });
+
+    // Send internal email notification (non-blocking)
+    auditEmailNotifier.notify({
+      visitor: saved,
+      event_name: 'pdf_downloaded'
+    }).catch(e => console.warn('[free-audit/pdf-download] notify notice:', e.message));
+
+    return res.json({ success: true, visitor: saved });
+  } catch (err) {
+    console.error('[free-audit/pdf-download] error:', err);
+    return res.status(500).json({ error: 'Failed to record PDF download: ' + err.message });
   }
 });
 
@@ -1569,8 +2183,68 @@ app.post('/api/free-audit/place-details', async (req, res) => {
 app.get('/api/admin/free-audit/leads', verifyAdminToken, async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
-    const leads = await getAllVisitors();
-    return res.json({ leads, total: leads.length });
+    const docs = await getAllVisitors();
+    const { tab, quality, status, admin_status, q } = req.query || {};
+
+    let enriched = docs.map(d => {
+      // Ensure lead_quality is computed for every record
+      const qualityScore = d.lead_quality || computeLeadQuality({
+        full_name: d.full_name || d.name,
+        email: d.email,
+        mobile_e164: d.mobile_e164 || d.phone,
+        is_spam_suspected: d.is_spam_suspected,
+        audit_status: d.audit_status,
+        contact_requested: d.contact_requested,
+        whatsapp_clicked: d.whatsapp_clicked,
+        pdf_downloaded: d.pdf_downloaded,
+        completed_step: d.completed_step || d.current_step
+      });
+      return { ...d, lead_quality: qualityScore };
+    });
+
+    const totalVisitors = enriched.length;
+    const qualifiedCount = enriched.filter(d => (d.lead_quality === 'hot' || d.lead_quality === 'warm') && !d.is_spam_suspected).length;
+    const incompleteCount = enriched.filter(d => d.lead_quality === 'incomplete' || (!d.full_name && !d.mobile_e164 && !d.email)).length;
+    const spamCount = enriched.filter(d => d.is_spam_suspected || d.lead_quality === 'spam_suspected').length;
+
+    let filtered = [...enriched];
+
+    // Filter by tab
+    if (tab === 'qualified') {
+      filtered = filtered.filter(d => (d.lead_quality === 'hot' || d.lead_quality === 'warm') && !d.is_spam_suspected);
+    } else if (tab === 'incomplete') {
+      filtered = filtered.filter(d => d.lead_quality === 'incomplete' || d.lead_quality === 'spam_suspected' || d.is_spam_suspected || (!d.full_name && !d.mobile_e164));
+    }
+
+    if (quality && quality !== 'all') {
+      filtered = filtered.filter(d => d.lead_quality === quality);
+    }
+    if (status && status !== 'all') {
+      filtered = filtered.filter(d => d.audit_status === status);
+    }
+    if (admin_status && admin_status !== 'all') {
+      filtered = filtered.filter(d => (d.admin_status || 'new') === admin_status);
+    }
+    if (q) {
+      const term = q.toLowerCase();
+      filtered = filtered.filter(d => 
+        (d.full_name || d.name || '').toLowerCase().includes(term) ||
+        (d.mobile_e164 || d.mobile_number || d.phone || '').includes(term) ||
+        (d.email || '').toLowerCase().includes(term) ||
+        (d.property_city || d.city || '').toLowerCase().includes(term) ||
+        (d.visitor_uuid || '').toLowerCase().includes(term) ||
+        (d.utm_source || '').toLowerCase().includes(term) ||
+        (d.utm_campaign || '').toLowerCase().includes(term)
+      );
+    }
+
+    return res.json({
+      leads: filtered,
+      total: totalVisitors,
+      qualifiedCount,
+      incompleteCount,
+      spamCount
+    });
   } catch (err) {
     console.error('[admin/free-audit/leads] error:', err);
     return res.status(500).json({ error: 'Failed to fetch leads' });
@@ -1592,10 +2266,36 @@ app.get('/api/admin/free-audit/leads/:id', verifyAdminToken, async (req, res) =>
     }
 
     const events = await getVisitorEvents(id);
-    return res.json({ lead, events });
+    const email_logs = auditEmailNotifier.getLogs({ visitor_uuid: id });
+    return res.json({ lead, events, email_logs });
   } catch (err) {
     console.error('[admin/free-audit/lead detail] error:', err);
     return res.status(500).json({ error: 'Failed to fetch lead details' });
+  }
+});
+
+// GET /api/admin/free-audit/email-logs - Admin get email notification history
+app.get('/api/admin/free-audit/email-logs', verifyAdminToken, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const { visitor_uuid, status, limit } = req.query || {};
+    const logs = auditEmailNotifier.getLogs({ visitor_uuid, status, limit });
+    return res.json({ logs, total: logs.length });
+  } catch (err) {
+    console.error('[admin/free-audit/email-logs] error:', err);
+    return res.status(500).json({ error: 'Failed to fetch email logs' });
+  }
+});
+
+// POST /api/admin/free-audit/email-logs/:id/resend - Admin manually resend notification
+app.post('/api/admin/free-audit/email-logs/:id/resend', verifyAdminToken, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const result = await auditEmailNotifier.resend(req.params.id);
+    return res.json({ success: true, record: result.record });
+  } catch (err) {
+    console.error('[admin/free-audit/resend] error:', err);
+    return res.status(500).json({ error: 'Failed to resend notification: ' + err.message });
   }
 });
 
@@ -1685,35 +2385,43 @@ app.get('/api/admin/free-audit/export', verifyAdminToken, async (req, res) => {
     const docs = await getAllVisitors();
 
     const headers = [
-      'Visitor UUID', 'Date Created', 'Full Name', 'Mobile Number', 'Email',
-      'Country', 'City', 'Locality', 'Property Type', 'Bedrooms', 'Bathrooms',
-      'Already Listed', 'Self Estimate', 'Red Flag Estimate', 'Potential Uplift',
-      'Audit Status', 'Current Step', 'PDF Downloaded', 'Contact Requested', 'WhatsApp Clicked', 'Call Clicked',
-      'UTM Source', 'UTM Medium', 'UTM Campaign', 'Device', 'Admin Status', 'Admin Notes'
+      'Visitor UUID', 'Date Created', 'Lead Quality', 'Spam Suspected', 'Full Name', 'Mobile E.164', 'Mobile National Format', 'Email',
+      'Country', 'City', 'Region', 'Locality', 'Property Type', 'Bedrooms', 'Max Guests', 'Bathrooms',
+      'Already Listed', 'Self Estimate', 'Red Flag Estimate', 'Potential Uplift Amount', 'Potential Uplift %',
+      'Audit Status', 'Current Step', 'Completed Steps', 'PDF Downloaded', 'Contact Requested', 'WhatsApp Clicked', 'Call Clicked',
+      'UTM Source', 'UTM Medium', 'UTM Campaign', 'Device', 'Admin Status', 'Assigned To', 'Admin Notes'
     ];
 
     let csv = headers.join(',') + '\n';
     docs.forEach(d => {
       const name = d.full_name || d.name || '';
-      const phone = d.mobile_e164 || d.mobile_number || d.phone || '';
+      const phoneE164 = d.mobile_e164 || d.phone || '';
+      const phoneNat = d.mobile_national_format || d.mobile_raw || '';
       const row = [
         d.visitor_uuid || '',
         d.created_at || '',
+        d.lead_quality || 'incomplete',
+        d.is_spam_suspected ? 'Yes' : 'No',
         `"${name.replace(/"/g, '""')}"`,
-        `"${phone.replace(/"/g, '""')}"`,
+        `"${phoneE164.replace(/"/g, '""')}"`,
+        `"${phoneNat.replace(/"/g, '""')}"`,
         `"${(d.email || '').replace(/"/g, '""')}"`,
         `"${(d.property_country || d.country || '').replace(/"/g, '""')}"`,
         `"${(d.property_city || d.city || '').replace(/"/g, '""')}"`,
-        `"${(d.property_locality || '').replace(/"/g, '""')}"`,
+        `"${(d.property_region || d.region || '').replace(/"/g, '""')}"`,
+        `"${(d.property_locality || d.property_formatted_address || '').replace(/"/g, '""')}"`,
         `"${(d.property_type || '').replace(/"/g, '""')}"`,
         d.bedrooms || '',
+        d.max_guests || '',
         d.bathrooms || '',
         d.already_listed || '',
         d.expected_revenue || '',
         d.redflag_revenue || '',
         d.uplift_amount || '',
+        d.uplift_percentage || '',
         d.audit_status || '',
         d.current_step || '',
+        Array.isArray(d.completed_steps) ? d.completed_steps.join(';') : (d.completed_step || ''),
         d.pdf_downloaded ? 'Yes' : 'No',
         d.contact_requested ? 'Yes' : 'No',
         d.whatsapp_clicked ? 'Yes' : 'No',
@@ -1723,6 +2431,7 @@ app.get('/api/admin/free-audit/export', verifyAdminToken, async (req, res) => {
         `"${(d.utm_campaign || '').replace(/"/g, '""')}"`,
         d.device_type || '',
         d.admin_status || 'new',
+        `"${(d.assigned_to || '').replace(/"/g, '""')}"`,
         `"${(d.admin_notes || '').replace(/"/g, '""')}"`
       ];
       csv += row.join(',') + '\n';

@@ -22,6 +22,8 @@
   <!-- jsPDF & html2canvas for PDF download -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <!-- libphonenumber-js for international phone validation -->
+  <script src="https://cdn.jsdelivr.net/npm/libphonenumber-js@1.11.19/bundle/libphonenumber-js.min.js"></script>
 
   <style>
     /* Isolated Scoped Styles for /freeaudit */
@@ -850,43 +852,56 @@
 
         <form id="fa-multi-step-form" onsubmit="return false;">
 
-          <!-- STEP 1: Location & Owner Contact -->
+          <!-- STEP 1: Owner Contact & Property Profile -->
           <div class="fa-step active" data-step="1">
-            <h2 class="fa-step-title">Property Location & Owner Details</h2>
-            <p class="fa-step-desc">Enter your contact details and where your property is located to get your personalized short-stay earning potential.</p>
+            <h2 class="fa-step-title">Property Profile & Owner Contact</h2>
+            <p class="fa-step-desc">Enter your contact details and basic property attributes to calculate your verified short-stay earning potential.</p>
             
-            <div class="fa-grid-2" style="margin-bottom: 20px;">
-              <div class="fa-field-group">
-                <label class="fa-label" for="fa-full-name">Full Name *</label>
-                <input type="text" id="fa-full-name" class="fa-input" placeholder="e.g. Priyanshu Sharma" required minlength="2" autocomplete="name">
-                <div id="fa-err-name" style="display:none; color:var(--fa-red); font-size:0.75rem; margin-top:4px; font-weight:500;">Please enter your full name (minimum 2 characters).</div>
-              </div>
-
-              <div class="fa-field-group">
-                <label class="fa-label" for="fa-mobile-number">Mobile / WhatsApp Number *</label>
-                <div style="display: flex; gap: 8px;">
-                  <select id="fa-mobile-country-code" class="fa-select" style="width: 125px; flex-shrink: 0; padding-inline: 8px;" aria-label="Country Code">
-                    <option value="+91" selected>🇮🇳 +91</option>
-                    <option value="+1">🇺🇸 +1</option>
-                    <option value="+44">🇬🇧 +44</option>
-                    <option value="+971">🇦🇪 +971</option>
-                    <option value="+61">🇦🇺 +61</option>
-                    <option value="+1">🇨🇦 +1</option>
-                    <option value="+65">🇸🇬 +65</option>
-                    <option value="+49">🇩🇪 +49</option>
-                    <option value="+33">🇫🇷 +33</option>
-                    <option value="+34">🇪🇸 +34</option>
-                    <option value="+66">🇹🇭 +66</option>
-                    <option value="+62">🇮🇩 +62</option>
-                    <option value="+966">🇸🇦 +966</option>
-                    <option value="+974">🇶🇦 +974</option>
-                  </select>
-                  <input type="tel" id="fa-mobile-number" class="fa-input" placeholder="e.g. 98765 43210" required autocomplete="tel" style="flex: 1;">
-                </div>
-                <div id="fa-err-phone" style="display:none; color:var(--fa-red); font-size:0.75rem; margin-top:4px; font-weight:500;">Please enter a valid mobile number (7 to 15 digits).</div>
-              </div>
+            <!-- Hidden bot honeypot field -->
+            <div style="display:none !important; position:absolute; left:-9999px;" aria-hidden="true">
+              <input type="text" name="hp_audit_token" id="fa-hp-token" tabindex="-1" autocomplete="off" value="">
             </div>
 
+            <!-- 1. Full Name -->
+            <div class="fa-field-group">
+              <label class="fa-label" for="fa-full-name">Full Name *</label>
+              <input type="text" id="fa-full-name" class="fa-input" placeholder="Enter your full name" required minlength="2" maxlength="60" autocomplete="name">
+              <div id="fa-err-name" style="display:none; color:var(--fa-red); font-size:0.75rem; margin-top:4px; font-weight:500;">Please enter your full name (minimum 2 characters, letters only).</div>
+            </div>
+
+            <!-- 2. Mobile / WhatsApp Number -->
+            <div class="fa-field-group">
+              <label class="fa-label" for="fa-mobile-number">Mobile / WhatsApp Number *</label>
+              <div style="display: flex; gap: 8px;">
+                <select id="fa-mobile-country-code" class="fa-select" style="width: 130px; flex-shrink: 0; padding-inline: 8px;" aria-label="Country Code">
+                  <option value="+91" selected>🇮🇳 +91</option>
+                  <option value="+1">🇺🇸 +1</option>
+                  <option value="+44">🇬🇧 +44</option>
+                  <option value="+971">🇦🇪 +971</option>
+                  <option value="+61">🇦🇺 +61</option>
+                  <option value="+1">🇨🇦 +1</option>
+                  <option value="+65">🇸🇬 +65</option>
+                  <option value="+49">🇩🇪 +49</option>
+                  <option value="+33">🇫🇷 +33</option>
+                  <option value="+34">🇪🇸 +34</option>
+                  <option value="+66">🇹🇭 +66</option>
+                  <option value="+62">🇮🇩 +62</option>
+                  <option value="+966">🇸🇦 +966</option>
+                  <option value="+974">🇶🇦 +974</option>
+                </select>
+                <input type="tel" id="fa-mobile-number" class="fa-input" placeholder="e.g. 98765 43210" required inputmode="tel" autocomplete="tel" style="flex: 1;">
+              </div>
+              <div id="fa-err-phone" style="display:none; color:var(--fa-red); font-size:0.75rem; margin-top:4px; font-weight:500;">Enter a valid mobile/WhatsApp number.</div>
+            </div>
+
+            <!-- 3. Email Address -->
+            <div class="fa-field-group">
+              <label class="fa-label" for="fa-email">Email Address *</label>
+              <input type="email" id="fa-email" class="fa-input" placeholder="Enter your email address" required inputmode="email" autocomplete="email">
+              <div id="fa-err-email" style="display:none; color:var(--fa-red); font-size:0.75rem; margin-top:4px; font-weight:500;">Enter a valid email address.</div>
+            </div>
+
+            <!-- 4. Property Location -->
             <div class="fa-grid-2">
               <div class="fa-field-group">
                 <label class="fa-label" for="fa-country">Country *</label>
@@ -909,15 +924,15 @@
 
               <div class="fa-field-group" style="position: relative;">
                 <label class="fa-label" for="fa-city">City / Area / Suburb *</label>
-                <input type="text" id="fa-city" class="fa-input" placeholder="e.g. Koramangala, Bengaluru or Goa" autocomplete="off" required>
+                <input type="text" id="fa-city" class="fa-input" placeholder="e.g. Koramangala, Bengaluru or Candolim, Goa" autocomplete="off" required>
                 <div id="fa-places-dropdown" class="fa-places-dropdown" hidden></div>
                 <div id="fa-err-city" style="display:none; color:var(--fa-red); font-size:0.75rem; margin-top:4px; font-weight:500;">Please enter your city or property area.</div>
               </div>
             </div>
 
             <div class="fa-field-group">
-              <label class="fa-label" for="fa-address">Full Address or Google Maps Link (Optional but encouraged)</label>
-              <input type="text" id="fa-address" class="fa-input" placeholder="e.g. Sector 4, Gomti Nagar, Lucknow, UP">
+              <label class="fa-label" for="fa-address">Locality, Landmark or Address (Optional)</label>
+              <input type="text" id="fa-address" class="fa-input" placeholder="e.g. Near Fort Aguada, Candolim or Sector 4, Lucknow">
             </div>
 
             <div id="fa-map-preview" hidden>
@@ -927,32 +942,27 @@
               </div>
               <div id="fa-map-canvas" style="height:180px; width:100%;"></div>
             </div>
-          </div>
 
-          <!-- STEP 2: Property Details -->
-          <div class="fa-step" data-step="2">
-            <h2 class="fa-step-title">Property Details</h2>
-            <p class="fa-step-desc">Tell us about the physical structure and capacity of your property.</p>
-
-            <div class="fa-field-group">
+            <!-- 5. Property Type -->
+            <div class="fa-field-group" style="margin-top: 24px;">
               <label class="fa-label">Property Type *</label>
               <div class="fa-grid-3">
-                <label class="fa-option-card"><input type="radio" name="fa-prop-type" value="Apartment" checked> <span class="fa-option-card-title">Apartment</span></label>
-                <label class="fa-option-card"><input type="radio" name="fa-prop-type" value="Flat"> <span class="fa-option-card-title">Flat</span></label>
+                <label class="fa-option-card"><input type="radio" name="fa-prop-type" value="Apartment / Flat" checked> <span class="fa-option-card-title">Apartment / Flat</span></label>
                 <label class="fa-option-card"><input type="radio" name="fa-prop-type" value="Villa"> <span class="fa-option-card-title">Villa</span></label>
+                <label class="fa-option-card"><input type="radio" name="fa-prop-type" value="Independent House"> <span class="fa-option-card-title">Independent House</span></label>
                 <label class="fa-option-card"><input type="radio" name="fa-prop-type" value="Cottage"> <span class="fa-option-card-title">Cottage</span></label>
-                <label class="fa-option-card"><input type="radio" name="fa-prop-type" value="Independent House"> <span class="fa-option-card-title">House</span></label>
                 <label class="fa-option-card"><input type="radio" name="fa-prop-type" value="Studio"> <span class="fa-option-card-title">Studio</span></label>
                 <label class="fa-option-card"><input type="radio" name="fa-prop-type" value="Homestay"> <span class="fa-option-card-title">Homestay</span></label>
                 <label class="fa-option-card"><input type="radio" name="fa-prop-type" value="Other"> <span class="fa-option-card-title">Other</span></label>
               </div>
             </div>
 
-            <div class="fa-grid-3">
+            <!-- 6. Bedrooms & 7. Max Guests -->
+            <div class="fa-grid-2">
               <div class="fa-field-group">
                 <label class="fa-label" for="fa-bedrooms">Bedrooms *</label>
                 <select id="fa-bedrooms" class="fa-select">
-                  <option value="Studio / 0">Studio</option>
+                  <option value="Studio / 0">Studio / 0 Bedrooms</option>
                   <option value="1 Bedroom" selected>1 Bedroom</option>
                   <option value="2 Bedrooms">2 Bedrooms</option>
                   <option value="3 Bedrooms">3 Bedrooms</option>
@@ -962,26 +972,39 @@
               </div>
 
               <div class="fa-field-group">
-                <label class="fa-label" for="fa-bathrooms">Bathrooms *</label>
-                <select id="fa-bathrooms" class="fa-select">
-                  <option value="1">1 Bathroom</option>
-                  <option value="1.5">1.5 Bathrooms</option>
-                  <option value="2" selected>2 Bathrooms</option>
-                  <option value="2.5">2.5 Bathrooms</option>
-                  <option value="3+">3+ Bathrooms</option>
-                </select>
-              </div>
-
-              <div class="fa-field-group">
-                <label class="fa-label" for="fa-guests">Max Guests *</label>
+                <label class="fa-label" for="fa-guests">Maximum Guests *</label>
                 <select id="fa-guests" class="fa-select">
+                  <option value="1">1 Guest</option>
                   <option value="2">2 Guests</option>
+                  <option value="3">3 Guests</option>
                   <option value="4" selected>4 Guests</option>
+                  <option value="5">5 Guests</option>
                   <option value="6">6 Guests</option>
                   <option value="8">8 Guests</option>
-                  <option value="10+">10+ Guests</option>
+                  <option value="10">10 Guests</option>
+                  <option value="12+">12+ Guests</option>
+                  <option value="16+">16+ Guests</option>
+                  <option value="20+">20+ Guests</option>
                 </select>
               </div>
+            </div>
+          </div>
+
+          <!-- STEP 2: Property Structure & Furnishing -->
+          <div class="fa-step" data-step="2">
+            <h2 class="fa-step-title">Property Details & Condition</h2>
+            <p class="fa-step-desc">Tell us about the finishing quality and bathrooms to calibrate your rental yield model.</p>
+
+            <div class="fa-field-group">
+              <label class="fa-label" for="fa-bathrooms">Bathrooms *</label>
+              <select id="fa-bathrooms" class="fa-select">
+                <option value="1">1 Bathroom</option>
+                <option value="1.5">1.5 Bathrooms</option>
+                <option value="2" selected>2 Bathrooms</option>
+                <option value="2.5">2.5 Bathrooms</option>
+                <option value="3">3 Bathrooms</option>
+                <option value="4+">4+ Bathrooms</option>
+              </select>
             </div>
 
             <div class="fa-grid-2">
@@ -1614,25 +1637,129 @@
         const totalSteps = 5;
         let auditResultData = null;
 
-        const steps = document.querySelectorAll('.fa-step');
-        const progressBar = document.getElementById('fa-progress-bar');
-        const progressText = document.getElementById('fa-progress-text');
-        const progressPct = document.getElementById('fa-progress-pct');
-        const btnBack = document.getElementById('fa-btn-back');
-        const btnNext = document.getElementById('fa-btn-next');
+        const formLoadTime = Date.now();
 
-        const listedRadios = document.querySelectorAll('input[name="fa-listed"]');
-        const conditionalListed = document.getElementById('fa-listed-conditional');
+        // Anti-spam validation heuristics
+        function isValidName(val) {
+          if (!val || typeof val !== 'string') return false;
+          const str = val.trim();
+          if (str.length < 2 || str.length > 60) return false;
+          // Letters, spaces, periods, apostrophes, hyphens
+          if (!/^[A-Za-z\s.'-]+$/.test(str)) return false;
+          // Must contain at least one vowel (a, e, i, o, u, y)
+          if (!/[aeiouy]/i.test(str)) return false;
+          // Reject 4+ identical characters in a row
+          if (/(.)\1{3,}/i.test(str)) return false;
+          // Obvious keyboard mash words
+          const s = str.toLowerCase().replace(/[^a-z]/g, '');
+          const mashList = ['asdf', 'qwerty', 'zxcv', 'hjkl', 'qaz', 'wsx', 'edc', 'rfv', 'tgb', 'yhn', 'ujm', 'vsfdfv', 'vssvs', 'fdfv', 'asdasd', 'fdsa', 'poiuy', 'mnbvc', 'lkjh'];
+          for (const m of mashList) {
+            if (s.includes(m)) return false;
+          }
+          // Reject 5+ consecutive consonants
+          if (/[bcdfghjklmnpqrstvwxz]{5,}/i.test(s)) return false;
+          return true;
+        }
 
-        listedRadios.forEach(radio => {
-          radio.addEventListener('change', (e) => {
-            if (e.target.value === 'Yes') {
-              if (conditionalListed) conditionalListed.style.display = 'block';
-            } else {
-              if (conditionalListed) conditionalListed.style.display = 'none';
-            }
-          });
-        });
+        function getPhoneValidation(raw, countryCode) {
+          const digits = String(raw || '').replace(/\D/g, '');
+          if (!raw || !digits) return { valid: false, error: 'Enter a valid mobile/WhatsApp number.' };
+          if (/^(\d)\1+$/.test(digits)) return { valid: false, error: 'Enter a valid mobile number (not repeated digits).' };
+          if (digits === '1234567890' || digits === '0123456789') return { valid: false, error: 'Enter a valid mobile number.' };
+          if (digits.length < 7 || digits.length > 15) return { valid: false, error: 'Enter a valid 7 to 15 digit mobile number.' };
+
+          // Use libphonenumber-js if loaded
+          if (window.libphonenumber) {
+            try {
+              const fullNum = raw.startsWith('+') ? raw : ((countryCode || '+91') + raw);
+              const parsed = window.libphonenumber.parsePhoneNumberFromString(fullNum);
+              if (parsed && parsed.isValid()) {
+                return {
+                  valid: true,
+                  e164: parsed.format('E.164'),
+                  national: parsed.formatNational()
+                };
+              }
+            } catch (_) {}
+          }
+
+          // Fallback if 10-13 digits
+          if (digits.length >= 10 && digits.length <= 13) {
+            const prefix = (countryCode || '+91').startsWith('+') ? countryCode : ('+' + countryCode);
+            const full = raw.startsWith('+') ? ('+' + digits) : (prefix + digits);
+            return {
+              valid: true,
+              e164: full,
+              national: raw
+            };
+          }
+
+          return { valid: false, error: 'Enter a valid mobile/WhatsApp number.' };
+        }
+
+        function isValidEmail(val) {
+          if (!val || typeof val !== 'string') return false;
+          const str = val.trim().toLowerCase();
+          const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+          return emailRegex.test(str);
+        }
+
+        // Real-time touch tracking & inline validation
+        const nameInput = document.getElementById('fa-full-name');
+        const phoneInput = document.getElementById('fa-mobile-number');
+        const emailInput = document.getElementById('fa-email');
+        const cityInputField = document.getElementById('fa-city');
+
+        let nameTouched = false, phoneTouched = false, emailTouched = false, cityTouched = false;
+
+        function validateNameField() {
+          const err = document.getElementById('fa-err-name');
+          const valid = isValidName(nameInput?.value);
+          if (err) err.style.display = valid ? 'none' : 'block';
+          return valid;
+        }
+
+        function validatePhoneField() {
+          const code = document.getElementById('fa-mobile-country-code')?.value || '+91';
+          const res = getPhoneValidation(phoneInput?.value, code);
+          const err = document.getElementById('fa-err-phone');
+          if (err) {
+            err.style.display = res.valid ? 'none' : 'block';
+            if (!res.valid && res.error) err.textContent = res.error;
+          }
+          return res.valid;
+        }
+
+        function validateEmailField() {
+          const err = document.getElementById('fa-err-email');
+          const valid = isValidEmail(emailInput?.value);
+          if (err) err.style.display = valid ? 'none' : 'block';
+          return valid;
+        }
+
+        function validateCityField() {
+          const err = document.getElementById('fa-err-city');
+          const valid = Boolean(cityInputField?.value?.trim());
+          if (err) err.style.display = valid ? 'none' : 'block';
+          return valid;
+        }
+
+        if (nameInput) {
+          nameInput.addEventListener('blur', () => { nameTouched = true; validateNameField(); });
+          nameInput.addEventListener('input', () => { if (nameTouched) validateNameField(); });
+        }
+        if (phoneInput) {
+          phoneInput.addEventListener('blur', () => { phoneTouched = true; validatePhoneField(); });
+          phoneInput.addEventListener('input', () => { if (phoneTouched) validatePhoneField(); });
+        }
+        if (emailInput) {
+          emailInput.addEventListener('blur', () => { emailTouched = true; validateEmailField(); });
+          emailInput.addEventListener('input', () => { if (emailTouched) validateEmailField(); });
+        }
+        if (cityInputField) {
+          cityInputField.addEventListener('blur', () => { cityTouched = true; validateCityField(); });
+          cityInputField.addEventListener('input', () => { if (cityTouched) validateCityField(); });
+        }
 
         function updateStepView() {
           steps.forEach(st => {
@@ -1650,7 +1777,17 @@
           progressPct.textContent = `${pct}% Completed`;
 
           btnBack.style.visibility = currentStep === 1 ? 'hidden' : 'visible';
-          btnNext.textContent = currentStep === totalSteps ? 'Generate Free Audit ✨' : 'Continue →';
+          if (currentStep === 1) {
+            btnNext.textContent = 'Continue to Property Details →';
+          } else if (currentStep === 2) {
+            btnNext.textContent = 'Continue to Current BNB Status →';
+          } else if (currentStep === 3) {
+            btnNext.textContent = 'Continue to Photos & Amenities →';
+          } else if (currentStep === 4) {
+            btnNext.textContent = 'Continue to Goals →';
+          } else {
+            btnNext.textContent = 'Generate Free Audit ✨';
+          }
         }
 
         function cleanPhone(raw) {
@@ -1696,22 +1833,23 @@
             fullName: document.getElementById('fa-full-name')?.value?.trim() || '',
             mobileNumber: document.getElementById('fa-mobile-number')?.value?.trim() || '',
             countryCode: document.getElementById('fa-mobile-country-code')?.value?.trim() || '+91',
+            email: document.getElementById('fa-email')?.value?.trim().toLowerCase() || '',
             country: document.getElementById('fa-country')?.value || 'India',
-            city: document.getElementById('fa-city')?.value || '',
-            address: document.getElementById('fa-address')?.value || '',
-            propertyType: document.querySelector('input[name="fa-prop-type"]:checked')?.value || 'Apartment',
+            city: document.getElementById('fa-city')?.value?.trim() || '',
+            address: document.getElementById('fa-address')?.value?.trim() || '',
+            propertyType: document.querySelector('input[name="fa-prop-type"]:checked')?.value || 'Apartment / Flat',
             bedrooms: document.getElementById('fa-bedrooms')?.value || '1 Bedroom',
-            bathrooms: document.getElementById('fa-bathrooms')?.value || '1 Bathroom',
-            guests: document.getElementById('fa-guests')?.value || '2 Guests',
-            furnishing: document.getElementById('fa-furnishing')?.value || 'Fully Furnished',
-            condition: document.getElementById('fa-condition')?.value || 'Good condition',
+            bathrooms: document.getElementById('fa-bathrooms')?.value || '2 Bathrooms',
+            guests: document.getElementById('fa-guests')?.value || '4 Guests',
+            furnishing: document.getElementById('fa-furnishing')?.value || 'Fully furnished',
+            condition: document.getElementById('fa-condition')?.value || 'Excellent',
             listed: document.querySelector('input[name="fa-listed"]:checked')?.value || 'No',
             currentRate: document.getElementById('fa-curr-rate')?.value || '',
             currentOccupancy: document.getElementById('fa-curr-occ')?.value || '',
             photoQuality: document.querySelector('input[name="fa-photos"]:checked')?.value || 'Good phone photos',
             amenities: Array.from(document.querySelectorAll('input[name="fa-amenities"]:checked')).map(el => el.value),
             targetIncome: document.getElementById('fa-target-income')?.value || '',
-            availability: document.getElementById('fa-availability')?.value || 'Full-time',
+            availability: document.getElementById('fa-availability')?.value || 'Year-round (300+ days)',
             openMgmt: document.querySelector('input[name="fa-open-mgmt"]:checked')?.value || 'Yes'
           };
         }
@@ -1726,15 +1864,23 @@
         btnNext.addEventListener('click', async () => {
           if (!validateStep(currentStep)) return;
 
-          // STEP 1 SUBMISSION: Save Full Name, Mobile Number immediately!
+          // STEP 1 SUBMISSION: Full validation, anti-spam heuristics, and persistent backend save
           if (currentStep === 1) {
-            const fullName = document.getElementById('fa-full-name').value.trim();
-            const rawPhone = document.getElementById('fa-mobile-number').value.trim();
-            const countryCode = document.getElementById('fa-mobile-country-code').value.trim();
-            const mobileE164 = formatE164(countryCode, rawPhone);
-            const city = document.getElementById('fa-city').value.trim();
-            const country = document.getElementById('fa-country').value;
-            const address = document.getElementById('fa-address').value.trim();
+            const fullName = nameInput?.value?.trim() || '';
+            const rawPhone = phoneInput?.value?.trim() || '';
+            const countryCode = document.getElementById('fa-mobile-country-code')?.value?.trim() || '+91';
+            const email = emailInput?.value?.trim().toLowerCase() || '';
+            const country = document.getElementById('fa-country')?.value || 'India';
+            const city = cityInputField?.value?.trim() || '';
+            const address = document.getElementById('fa-address')?.value?.trim() || '';
+            const propType = document.querySelector('input[name="fa-prop-type"]:checked')?.value || 'Apartment / Flat';
+            const bedrooms = document.getElementById('fa-bedrooms')?.value || '1 Bedroom';
+            const guests = document.getElementById('fa-guests')?.value || '4 Guests';
+            const hpToken = document.getElementById('fa-hp-token')?.value || '';
+            const durationMs = Date.now() - formLoadTime;
+
+            const phoneData = getPhoneValidation(rawPhone, countryCode);
+            const mobileE164 = phoneData.e164 || formatE164(countryCode, rawPhone);
 
             // Prefill PDF lead form at the bottom
             const leadNameEl = document.getElementById('fa-lead-name');
@@ -1742,39 +1888,69 @@
             if (leadNameEl && !leadNameEl.value) leadNameEl.value = fullName;
             if (leadPhoneEl && !leadPhoneEl.value) leadPhoneEl.value = mobileE164;
 
-            // Immediately save to free_audit_visitors
             try {
-              await fetch(`/api/free-audit/visitor/${visitorUuid}`, {
-                method: 'PATCH',
+              const stepRes = await fetch('/api/free-audit/step-complete', {
+                method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
+                  visitor_uuid: visitorUuid,
+                  session_id: sessionId,
+                  step: 1,
                   full_name: fullName,
-                  name: fullName,
-                  mobile_number: rawPhone,
+                  mobile_raw: rawPhone,
                   mobile_country_code: countryCode,
-                  mobile_e164: mobileE164,
-                  phone: mobileE164,
-                  phone_verified: false,
+                  email,
                   property_country: country,
                   property_city: city,
+                  property_location: address || (city + ', ' + country),
                   property_locality: address,
-                  audit_status: 'in_progress',
-                  current_step: 2,
-                  completed_step: 1
+                  property_place_id: selectedLocationData?.place_id || '',
+                  property_formatted_address: selectedLocationData?.formatted_address || address || '',
+                  property_latitude: selectedLocationData?.lat || 0,
+                  property_longitude: selectedLocationData?.lng || 0,
+                  property_region: selectedLocationData?.region || '',
+                  property_postal_code: selectedLocationData?.postal_code || '',
+                  property_type: propType,
+                  bedrooms,
+                  max_guests: guests,
+                  hp_audit_token: hpToken,
+                  duration_ms: durationMs
                 })
               });
+
+              if (!stepRes.ok) {
+                const errData = await stepRes.json().catch(() => ({}));
+                if (errData.field === 'mobile') {
+                  phoneInput?.focus();
+                  const errPhone = document.getElementById('fa-err-phone');
+                  if (errPhone) {
+                    errPhone.style.display = 'block';
+                    errPhone.textContent = errData.error || 'Enter a valid mobile/WhatsApp number.';
+                  }
+                  return;
+                } else if (errData.field === 'email') {
+                  emailInput?.focus();
+                  const errEmail = document.getElementById('fa-err-email');
+                  if (errEmail) {
+                    errEmail.style.display = 'block';
+                    errEmail.textContent = errData.error || 'Enter a valid email address.';
+                  }
+                  return;
+                }
+              }
             } catch (err) {
               console.warn('[Step 1 lead save notice]', err);
             }
 
             fireFunnelEvent('audit_started');
-            fireFunnelEvent('step_1_completed', { full_name: fullName, mobile_e164: mobileE164, city });
+            fireFunnelEvent('step_1_completed', { full_name: fullName, mobile_e164: mobileE164, email, city, property_type: propType });
           }
 
           if (currentStep < totalSteps) {
             currentStep++;
             updateStepView();
             saveStepProgress(currentStep);
+            window.scrollTo({ top: document.getElementById('audit-form').offsetTop - 80, behavior: 'smooth' });
           } else {
             fireFunnelEvent('step_5_completed');
             fireFunnelEvent('estimate_requested');
@@ -1784,40 +1960,37 @@
 
         function validateStep(step) {
           if (step === 1) {
-            let valid = true;
-            const nameEl = document.getElementById('fa-full-name');
-            const phoneEl = document.getElementById('fa-mobile-number');
-            const cityEl = document.getElementById('fa-city');
-            const errName = document.getElementById('fa-err-name');
-            const errPhone = document.getElementById('fa-err-phone');
-            const errCity = document.getElementById('fa-err-city');
+            nameTouched = true;
+            phoneTouched = true;
+            emailTouched = true;
+            cityTouched = true;
 
-            if (errName) errName.style.display = 'none';
-            if (errPhone) errPhone.style.display = 'none';
-            if (errCity) errCity.style.display = 'none';
+            const vName = validateNameField();
+            const vPhone = validatePhoneField();
+            const vEmail = validateEmailField();
+            const vCity = validateCityField();
 
-            const fullName = nameEl ? nameEl.value.trim() : '';
-            if (!fullName || fullName.length < 2) {
-              if (errName) errName.style.display = 'block';
-              if (nameEl) nameEl.focus();
-              valid = false;
+            if (!vName) {
+              nameInput?.focus();
+              nameInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              return false;
             }
-
-            const phoneDigits = cleanPhone(phoneEl ? phoneEl.value : '');
-            if (!phoneDigits || phoneDigits.length < 7 || phoneDigits.length > 15) {
-              if (errPhone) errPhone.style.display = 'block';
-              if (valid && phoneEl) phoneEl.focus();
-              valid = false;
+            if (!vPhone) {
+              phoneInput?.focus();
+              phoneInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              return false;
             }
-
-            const city = cityEl ? cityEl.value.trim() : '';
-            if (!city) {
-              if (errCity) errCity.style.display = 'block';
-              if (valid && cityEl) cityEl.focus();
-              valid = false;
+            if (!vEmail) {
+              emailInput?.focus();
+              emailInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              return false;
             }
-
-            return valid;
+            if (!vCity) {
+              cityInputField?.focus();
+              cityInputField?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              return false;
+            }
+            return true;
           }
           return true;
         }
@@ -1860,21 +2033,15 @@
             document.getElementById('fa-results-wrap').style.display = 'block';
 
             const a = auditResultData.analysis;
-            fetch(`/api/free-audit/visitor/${visitorUuid}`, {
-              method: 'PATCH',
+            fetch('/api/free-audit/estimate', {
+              method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                audit_status: 'completed',
-                conservative_revenue: a.selfManagedMonthly?.conservative,
-                expected_revenue: a.selfManagedMonthly?.expected,
-                upside_revenue: a.selfManagedMonthly?.upside,
-                redflag_revenue: a.redFlagMonthly?.expected,
-                uplift_amount: a.upliftMonthlyAmount,
-                uplift_percentage: a.upliftPercentage,
-                confidence_score: a.confidenceScore,
-                currency: a.currencySymbol
+                visitor_uuid: visitorUuid,
+                formData: auditResultData.formData,
+                analysis: a
               })
-            });
+            }).catch(err => console.warn('Estimate record notice:', err));
 
             renderResults(auditResultData);
             fireFunnelEvent('estimate_generated', { city: formData.city, country: formData.country });
@@ -2004,21 +2171,18 @@
             analysis: auditResultData?.analysis
           };
 
-          // Save contact details to visitor record & leads
+          // Save contact details to visitor record & leads via /api/free-audit/contact & /api/free-audit/pdf-download
           try {
-            await fetch(`/api/free-audit/visitor/${visitorUuid}`, {
-              method: 'PATCH',
+            await fetch('/api/free-audit/contact', {
+              method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                name: leadData.name,
-                email: leadData.email,
-                phone: leadData.phone,
-                contact_requested: true,
-                contact_requested_at: new Date().toISOString(),
-                consent_marketing: leadData.consent_marketing,
-                consent_timestamp: leadData.consent_timestamp,
-                admin_status: 'new'
-              })
+              body: JSON.stringify(leadData)
+            });
+
+            await fetch('/api/free-audit/pdf-download', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ visitor_uuid: visitorUuid })
             });
 
             await fetch('/api/freeaudit/lead', {
