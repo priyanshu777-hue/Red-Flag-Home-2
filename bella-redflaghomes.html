@@ -1225,11 +1225,12 @@ body {
   color: var(--mute-on-cream, #5C554D);
 }
 
-/* Hide while dialog is open */
+/* Hide while dialog is open or pricing section is visible */
 html:has(dialog[open]) .rf-fixed-cta,
 body:has(dialog[open]) .rf-fixed-cta,
 dialog[open] ~ .rf-fixed-cta,
-.rf-fixed-cta.is-hidden {
+.rf-fixed-cta.is-hidden,
+.rf-fixed-cta.is-pricing-visible {
   opacity: 0 !important;
   pointer-events: none !important;
   transform: translate(-50%, 16px) !important;
@@ -1243,6 +1244,33 @@ dialog[open] ~ .rf-fixed-cta,
   .rf-fixed-cta {
     animation-name: none !important;
     transition: opacity 240ms ease !important;
+  }
+}
+
+@keyframes planHighlightPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(229, 50, 74, 0.7), 0 50px 70px -45px rgba(0,0,0,.9);
+  }
+  30% {
+    box-shadow: 0 0 0 6px rgba(229, 50, 74, 0.95), 0 0 28px rgba(229, 50, 74, 0.6), 0 60px 80px -40px rgba(0,0,0,1);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(229, 50, 74, 0), 0 50px 70px -45px rgba(0,0,0,.9);
+  }
+}
+
+.plan.is-highlighted {
+  animation: planHighlightPulse 1.5s cubic-bezier(0.2, 0.8, 0.2, 1) forwards !important;
+  outline: 2px solid rgba(229, 50, 74, 0.85);
+  outline-offset: 3px;
+  z-index: 5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plan.is-highlighted {
+    animation: none !important;
+    outline: 3px solid #E5324A !important;
+    outline-offset: 3px;
   }
 }
 
@@ -2622,7 +2650,8 @@ dialog[open] ~ .rf-fixed-cta,
             <p class="sub js-sub">Billed monthly</p>
             <ul class="chips"><li>1 listing</li><li>50+ languages</li><li>bnb support</li><li class="perk js-perk"><span class="js-perk-text">bnb claims for you</span></li></ul>
             <div class="cta-stack cta-stack--block">
-            <a class="pbtn js-buy" href="#pricing" target="_blank" rel="noopener">Get Bella Solo</a>
+            <a class="pbtn js-buy" href="#pricing" target="_blank" rel="noopener">Start free trial</a>
+            <p class="trial-note js-trial-note" style="margin:0; font-size:0.75rem; color:rgba(255,255,255,0.62); text-align:center; line-height:1.35;">7 days free, then regular price. Cancel anytime.</p>
             <button type="button" class="demo-trigger-link js-open-demo"><span class="play-icon"><svg viewBox="0 0 24 24"><polygon points="8,5 19,12 8,19"/></svg></span>or try a free demo</button>
           </div>
           </div>
@@ -2648,7 +2677,8 @@ dialog[open] ~ .rf-fixed-cta,
             <p class="sub js-sub">Billed monthly</p>
             <ul class="chips"><li>Up to 3 listings</li><li>Per-listing pricing</li><li>bnb support</li><li class="perk js-perk"><span class="js-perk-text">bnb claims for you</span></li></ul>
             <div class="cta-stack cta-stack--block">
-            <a class="pbtn js-buy" href="#pricing" target="_blank" rel="noopener">Get Bella Growth</a>
+            <a class="pbtn js-buy" href="#pricing" target="_blank" rel="noopener">Start free trial</a>
+            <p class="trial-note js-trial-note" style="margin:0; font-size:0.75rem; color:rgba(255,255,255,0.62); text-align:center; line-height:1.35;">7 days free, then regular price. Cancel anytime.</p>
             <button type="button" class="demo-trigger-link js-open-demo"><span class="play-icon"><svg viewBox="0 0 24 24"><polygon points="8,5 19,12 8,19"/></svg></span>or try a free demo</button>
           </div>
           </div>
@@ -2674,7 +2704,8 @@ dialog[open] ~ .rf-fixed-cta,
             <p class="sub js-sub">Billed monthly</p>
             <ul class="chips"><li>Up to 5 listings</li><li>Priority support</li><li>Full audits</li><li class="perk js-perk"><span class="js-perk-text">bnb claims for you</span></li></ul>
             <div class="cta-stack cta-stack--block">
-            <a class="pbtn js-buy" href="#pricing" target="_blank" rel="noopener">Get Bella Pro</a>
+            <a class="pbtn js-buy" href="#pricing" target="_blank" rel="noopener">Start free trial</a>
+            <p class="trial-note js-trial-note" style="margin:0; font-size:0.75rem; color:rgba(255,255,255,0.62); text-align:center; line-height:1.35;">7 days free, then regular price. Cancel anytime.</p>
             <button type="button" class="demo-trigger-link js-open-demo"><span class="play-icon"><svg viewBox="0 0 24 24"><polygon points="8,5 19,12 8,19"/></svg></span>or try a free demo</button>
           </div>
           </div>
@@ -2698,7 +2729,7 @@ dialog[open] ~ .rf-fixed-cta,
         </div>
       </div>
 
-      <p class="price-foot">Try Bella for 7 days for $1.99. Then pay monthly, or pay yearly and save 15%. Cancel anytime. Access continues until the end of the period you paid for.</p>
+      <p class="price-foot">Try Bella for 7 days free on monthly plans. Then pay monthly, or pay yearly and save 15%. Cancel anytime. Access continues until the end of the period you paid for.</p>
     </div>
   </section>
 
@@ -2721,7 +2752,7 @@ dialog[open] ~ .rf-fixed-cta,
         <label class="sr-only" for="faq-search">Search the questions</label>
         <input class="faq-search" id="faq-search" type="search" placeholder="Search, e.g. cancel, listings, languages" autocomplete="off">
       <div class="faq">
-        <details><summary>Is there a free trial?</summary><div class="ans"><p>Yes. Try Bella for 7 days for $1.99, then the regular plan price. Cancel anytime.</p></div></details>
+        <details><summary>Is there a free trial?</summary><div class="ans"><p>Yes. Try Bella for 7 days free on monthly plans, then regular plan price. Cancel anytime.</p></div></details>
         <details><summary>When am I charged?</summary><div class="ans"><p>When you subscribe, and then every month or every year based on the plan you chose.</p></div></details>
         <details><summary>Can I cancel anytime?</summary><div class="ans"><p>Yes. Cancel from your billing portal or message us on WhatsApp. Access continues until the end of the period you paid for.</p></div></details>
         <details><summary>Does Bella take a commission?</summary><div class="ans"><p>No. You only pay your subscription and keep 100% of every booking.</p></div></details>
@@ -2992,9 +3023,9 @@ dialog[open] ~ .rf-fixed-cta,
   var LINKS = {
     USD: {
       monthly: {
-        solo:   'https://buy.stripe.com/3cI6oJfHdgnt6Qn9yZ6EU0b',
-        growth: 'https://buy.stripe.com/aFacN7gLh1szcaH3aB6EU0d',
-        pro:    'https://buy.stripe.com/6oU28t66Ddbh1w38uV6EU0e'
+        solo:   'https://buy.stripe.com/5kQ9AVeD97QX8Yv9yZ6EU0k',
+        growth: 'https://buy.stripe.com/8x2fZj7aH7QX2A77qR6EU0l',
+        pro:    'https://buy.stripe.com/4gM00l3Yv2wD2A76mN6EU0m'
       },
       yearly: {
         solo:   'https://buy.stripe.com/eVq6oJ1Qn5IPfmT4eF6EU0f',
@@ -3004,9 +3035,9 @@ dialog[open] ~ .rf-fixed-cta,
     },
     INR: {
       monthly: {
-        solo:   'https://rzp.io/rzp/3Zsqj85',
-        growth: 'https://rzp.io/rzp/9umNXlPX',
-        pro:    'https://rzp.io/rzp/HEfRz13h'
+        solo:   'https://rzp.io/rzp/aUvhVdX',
+        growth: 'https://rzp.io/rzp/3CKLZoQA',
+        pro:    'https://rzp.io/rzp/s77jGJRk'
       },
       yearly: {
         solo:   'https://rzp.io/rzp/fX36cAf',
@@ -3100,7 +3131,7 @@ dialog[open] ~ .rf-fixed-cta,
         var o = {}; Object.keys(PRICES.USD[per]).forEach(function (k) { o[k] = Math.ceil(PRICES.USD[per][k] * r / 10) * 10; });
         PRICES.INR[per] = o;
       });
-      LINKS.INR = LINKS.USD;
+      LINKS.INR = INDIA_LINKS;
     }
     updateFxNote();
   }
@@ -3118,10 +3149,17 @@ dialog[open] ~ .rf-fixed-cta,
         clearTimeout(timer);
         var country = j && /^[A-Z]{2}$/.test(j.country) ? j.country : '';
         var rate = Number(j && j.usdInr) || 0;
-        if (!country) { if (converted && rate) { setRegion(false, rate); render(); } return; }
-        setRegion(country === 'IN' && indiaClock(), rate);
-        // Indian IP: show rupees (real Indian prices, or converted if the device is set elsewhere). Any other country: USD.
-        var cur = country === 'IN' ? 'INR' : 'USD';
+        if (!country) {
+          // If detection fails or is uncertain, default to Stripe (USD)
+          setRegion(false, rate);
+          state.currency = 'USD';
+          render();
+          return;
+        }
+        var genuineIndia = country === 'IN' && indiaClock();
+        setRegion(genuineIndia, rate);
+        // Genuine India visitor: INR (Razorpay). Outside India or VPN: USD (Stripe).
+        var cur = genuineIndia ? 'INR' : 'USD';
         var last = store('bella-geo-country');
         store('bella-geo-country', country);
         var keep = last === country && (saved === 'INR' || saved === 'USD');
@@ -3129,7 +3167,13 @@ dialog[open] ~ .rf-fixed-cta,
         var btn = document.querySelector('[data-currency="' + (keep ? state.currency : cur) + '"]');
         if (btn) btn.click(); else { if (!keep) { state.currency = cur; store('bella-currency', cur); } render(); }
       })
-      .catch(function () { clearTimeout(timer); });
+      .catch(function () {
+        clearTimeout(timer);
+        // Default to Stripe (USD) if detection fails
+        setRegion(false, 0);
+        state.currency = 'USD';
+        render();
+      });
   })();
 
   function fmt(cur, n) {
@@ -3156,6 +3200,23 @@ dialog[open] ~ .rf-fixed-cta,
       var btn = card.querySelector('.js-buy');
       var link = LINKS[cur][per][id];
       btn.href = link || waUrl('Hi, I want Bella ' + PLAN_NAMES[id] + ' (' + per + ', ' + cur + ').');
+      btn.setAttribute('target', '_blank');
+      btn.setAttribute('rel', 'noopener');
+
+      var trialNote = card.querySelector('.js-trial-note');
+      if (per === 'monthly') {
+        btn.textContent = 'Start free trial';
+        if (trialNote) {
+          trialNote.hidden = false;
+          trialNote.style.display = '';
+        }
+      } else {
+        btn.textContent = 'Get Bella ' + PLAN_NAMES[id];
+        if (trialNote) {
+          trialNote.hidden = true;
+          trialNote.style.display = 'none';
+        }
+      }
     });
     document.querySelectorAll('[data-period]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.period === per)); });
     document.querySelectorAll('.seg').forEach(function (g) {
@@ -5061,38 +5122,109 @@ dialog[open] ~ .rf-fixed-cta,
   })();
 </script>
 
-<div class="rf-fixed-cta" id="rf-fixed-cta" role="region" aria-label="Trial subscription offer">
+<div class="rf-fixed-cta" id="rf-fixed-cta" role="region" aria-label="Start free trial, see monthly plans">
   <div class="rf-fixed-cta-inner">
-    <a href="https://buy.stripe.com/bJe28t7aH8V11w37qR6EU0j" target="_blank" rel="noopener" class="rf-fixed-cta-btn--stripe" aria-label="Try Bella for $1.99, 7-day trial">
-      Try Bella for $1.99
-    </a>
-    <p class="rf-fixed-cta-note">7-day trial for $1.99, then regular plan price. Cancel anytime.</p>
+    <button type="button" class="rf-fixed-cta-btn--stripe" id="rf-fixed-cta-btn" aria-label="Start free trial, see monthly plans">
+      Start free trial
+    </button>
+    <p class="rf-fixed-cta-note">7 days free on monthly plans. Cancel anytime.</p>
   </div>
 </div>
 
 <script>
-  // Sync CTA bar visibility with demo popup dialog state
-  (function initCtaBarModalSync() {
-    var dialog = document.getElementById('bella-demo-dialog');
+  (function initCtaBar() {
     var ctaBar = document.getElementById('rf-fixed-cta');
-    if (!dialog || !ctaBar) return;
+    var btn = document.getElementById('rf-fixed-cta-btn');
+    var pricingSection = document.getElementById('pricing');
+    var demoDialog = document.getElementById('bella-demo-dialog');
+    var qfDialog = document.getElementById('qf');
+    if (!ctaBar) return;
 
-    var observer = new MutationObserver(function(mutations) {
-      mutations.forEach(function(mutation) {
-        if (mutation.attributeName === 'open') {
-          if (dialog.hasAttribute('open')) {
-            ctaBar.classList.add('is-hidden');
+    // Body padding-bottom = bar height + 32px
+    function updateBodyPadding() {
+      var h = ctaBar.offsetHeight || 76;
+      document.body.style.setProperty('padding-bottom', (h + 32) + 'px', 'important');
+    }
+    window.addEventListener('resize', updateBodyPadding, { passive: true });
+    updateBodyPadding();
+
+    // Hide while demo popup or other dialog is open
+    function checkDialogs() {
+      var isDemoOpen = (demoDialog && demoDialog.hasAttribute('open')) ||
+                      (qfDialog && qfDialog.hasAttribute('open')) ||
+                      !!document.querySelector('dialog[open]');
+      if (isDemoOpen) {
+        ctaBar.classList.add('is-hidden');
+      } else {
+        ctaBar.classList.remove('is-hidden');
+      }
+    }
+
+    if (window.MutationObserver) {
+      var dialogObserver = new MutationObserver(checkDialogs);
+      if (demoDialog) dialogObserver.observe(demoDialog, { attributes: true, attributeFilter: ['open'] });
+      if (qfDialog) dialogObserver.observe(qfDialog, { attributes: true, attributeFilter: ['open'] });
+    }
+    if (demoDialog) demoDialog.addEventListener('close', checkDialogs);
+    if (qfDialog) qfDialog.addEventListener('close', checkDialogs);
+
+    // Hide while pricing section is on screen, show again after scrolling past
+    if ('IntersectionObserver' in window && pricingSection) {
+      var pricingObserver = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting) {
+            ctaBar.classList.add('is-pricing-visible');
           } else {
-            ctaBar.classList.remove('is-hidden');
+            ctaBar.classList.remove('is-pricing-visible');
           }
+        });
+      }, { root: null, threshold: 0 });
+      pricingObserver.observe(pricingSection);
+    } else if (pricingSection) {
+      var checkPricingScroll = function () {
+        var rect = pricingSection.getBoundingClientRect();
+        var inView = rect.top < window.innerHeight && rect.bottom > 0;
+        if (inView) {
+          ctaBar.classList.add('is-pricing-visible');
+        } else {
+          ctaBar.classList.remove('is-pricing-visible');
         }
+      };
+      window.addEventListener('scroll', checkPricingScroll, { passive: true });
+      checkPricingScroll();
+    }
+
+    // Click handler for Start free trial button
+    if (btn) {
+      btn.addEventListener('click', function (e) {
+        e.preventDefault();
+
+        // a) smooth-scroll to #pricing (or jump if prefers-reduced-motion)
+        var prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (pricingSection) {
+          pricingSection.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'start' });
+        }
+
+        // b) switch plan toggle to Monthly
+        var monthlyBtn = document.querySelector('[data-period="monthly"]');
+        if (monthlyBtn) {
+          monthlyBtn.click();
+        }
+
+        // c) briefly highlight the plan cards for about 1.5 seconds
+        var cards = document.querySelectorAll('.plan[data-plan]');
+        cards.forEach(function (c) {
+          c.classList.remove('is-highlighted');
+          void c.offsetWidth;
+          c.classList.add('is-highlighted');
+        });
+        setTimeout(function () {
+          cards.forEach(function (c) {
+            c.classList.remove('is-highlighted');
+          });
+        }, 1500);
       });
-    });
-    observer.observe(dialog, { attributes: true });
-    
-    dialog.addEventListener('close', function() {
-      ctaBar.classList.remove('is-hidden');
-    });
+    }
   })();
 </script>
 
