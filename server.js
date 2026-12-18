@@ -795,6 +795,16 @@ app.use(express.json());
 const RF_VERSION = '226eacac30ab4a3741e05558e959a5f6fc8daa83';
 const RF_CDN = 'https://cdn.jsdelivr.net/gh/priyanshu777-hue/red-flag-daily-use@' + RF_VERSION + '/';
 const RF_SITE = 'https://redflaghomes.in';
+app.all(['/bella/thank-you', '/bella/thank-you/'], async (req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  try {
+    const html = await rfFile('bella-thanks.html');
+    return res.send(html);
+  } catch (err) {
+    return res.status(500).send('Error loading thank-you page');
+  }
+});
+
 const RF_PAGES = [
   { match: (p) => p === '/freeaudit' || p === '/freeaudit/' || p === '/freeaudit/index.html', file: 'freeaudit.html', type: 'text/html; charset=utf-8' },
   { match: (p) => p === '/bella/thank-you' || p === '/bella/thank-you/', file: 'bella-thanks.html', type: 'text/html; charset=utf-8' },
@@ -3352,6 +3362,88 @@ app.post('/api/bella/subscriptions/run-reminders', async (req, res) => {
     const summary = await runSubscriptionLifecycleSweep();
     return res.json({ ok: true, ...summary });
   } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// POST /api/admin/bella/test-webhook (Admin-authenticated helper to simulate Cashfree SUBSCRIPTION_STATUS_CHANGED / PAYMENT webhooks)
+app.post('/api/admin/bella/test-webhook', verifyAdminToken, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const body = req.body || {};
+    const subscriptionId = String(body.subscription_id || '').trim();
+    const state = String(body.state || 'ACTIVE').trim().toUpperCase(); // ACTIVE or FAILED
+    const planKey = String(body.plan || 'growth').trim().toLowerCase();
+    const customerEmail = String(body.email || 'test@example.com').trim().toLowerCase();
+    const customerName = String(body.name || 'Test Host').trim();
+    const customerPhone = String(body.phone || '9876543210').trim();
+
+    if (!subscriptionId) {
+      return res.status(400).json({ ok: false, error: 'Missing subscription_id' });
+    }
+
+    const planObj = cashfreeService.BELLA_PLANS[planKey] || cashfreeService.BELLA_PLANS.growth;
+    const nowIso = new Date().toISOString();
+    const nextChargeDate = new Date(Date.now() + 7 * 86400000).toISOString();
+
+    let sub = await subscriptionStore.getSubscription(subscriptionId);
+    if (!sub) {
+      sub = await subscriptionStore.upsertSubscription(subscriptionId, {
+        subscription_id: subscriptionId,
+        cf_subscription_id: 'cf_sub_test_' + Date.now(),
+        plan: {
+          key: planObj.key,
+          id: planObj.plan_id,
+          name: planObj.plan_name,
+          display_name: planObj.display_name,
+          amount: planObj.amount,
+          currency: planObj.currency,
+          listings_label: planObj.listings_label
+        },
+        customer: { name: customerName, email: customerEmail, phone: customerPhone },
+        status: 'INITIALIZED',
+        created_at: nowIso
+      });
+    }
+
+    let updated;
+    if (state === 'ACTIVE') {
+      updated = await subscriptionStore.upsertSubscription(subscriptionId, {
+        status: 'ACTIVE',
+        trial_active: true,
+        access_active: true,
+        grace_active: false,
+        grace_period_end: null,
+        trial_activated_at: nowIso,
+        trial_end: nextChargeDate,
+        next_schedule_date: nextChargeDate,
+        next_charge_date: nextChargeDate
+      });
+      await subscriptionEmailNotifier.sendTrialActivatedEmail(updated);
+    } else if (state === 'FAILED') {
+      const graceDays = Number(process.env.CASHFREE_GRACE_DAYS || 3);
+      const graceEnd = new Date(Date.now() + graceDays * 86400000).toISOString();
+      updated = await subscriptionStore.upsertSubscription(subscriptionId, {
+        status: 'PAST_DUE',
+        access_active: true,
+        grace_active: true,
+        grace_period_end: graceEnd,
+        last_failure_reason: 'Simulated test failure by admin developer console',
+        next_schedule_date: nextChargeDate,
+        next_charge_date: nextChargeDate
+      });
+      await subscriptionEmailNotifier.sendPaymentFailedGraceEmail(updated, { payment_message: 'Simulated test failure' });
+    } else {
+      return res.status(400).json({ ok: false, error: 'Invalid state (must be ACTIVE or FAILED)' });
+    }
+
+    return res.json({
+      ok: true,
+      message: `Simulated webhook ${state} processed successfully`,
+      subscription: updated
+    });
+  } catch (err) {
+    console.error('[test-webhook] error:', err);
     return res.status(500).json({ ok: false, error: err.message });
   }
 });
