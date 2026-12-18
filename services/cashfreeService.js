@@ -5,7 +5,7 @@ const CASHFREE_API_VERSION = '2025-01-01';
 const BELLA_PLANS = {
   solo: {
     key: 'solo',
-    plan_id: process.env.CASHFREE_PLAN_ID_SOLO || 'bella_solo_monthly',
+    plan_id: process.env.CASHFREE_PLAN_ID_SOLO || 'bella-solo',
     plan_name: 'Bella Solo Monthly',
     display_name: 'Bella Solo',
     amount: 999,
@@ -18,7 +18,7 @@ const BELLA_PLANS = {
   },
   growth: {
     key: 'growth',
-    plan_id: process.env.CASHFREE_PLAN_ID_GROWTH || 'bella_growth_monthly',
+    plan_id: process.env.CASHFREE_PLAN_ID_GROWTH || 'bella-growth',
     plan_name: 'Bella Growth Monthly',
     display_name: 'Bella Growth',
     amount: 1699,
@@ -31,7 +31,7 @@ const BELLA_PLANS = {
   },
   pro: {
     key: 'pro',
-    plan_id: process.env.CASHFREE_PLAN_ID_PRO || 'bella_pro_monthly',
+    plan_id: process.env.CASHFREE_PLAN_ID_PRO || 'bella-pro',
     plan_name: 'Bella Pro Monthly',
     display_name: 'Bella Pro',
     amount: 2499,
@@ -105,7 +105,9 @@ function getCashfreeHeaders() {
     throw new Error('Cashfree credentials (CASHFREE_APP_ID, CASHFREE_SECRET_KEY) are not configured on the server.');
   }
   return {
+    'Accept': 'application/json',
     'Content-Type': 'application/json',
+    'User-Agent': 'RedFlagHomes-Subscriptions/1.0',
     'x-api-version': CASHFREE_API_VERSION,
     'x-client-id': appId,
     'x-client-secret': secretKey
@@ -113,16 +115,49 @@ function getCashfreeHeaders() {
 }
 
 /**
- * Ensures the recurring plan exists in Cashfree (POST /pg/plans) before creating a subscription with plan_id.
- * Ignores "already exists" (HTTP 409) errors idempotently.
+ * Checks whether a plan exists in Cashfree via GET /pg/plans/{plan_id}.
+ * If missing, creates it via POST /pg/plans (PERIODIC, monthly, INR, max amount = plan amount).
  */
-async function ensureCashfreePlan(plan) {
+async function ensureCashfreePlan(plan, { force = false } = {}) {
   const cacheKey = `${getCashfreeMode()}:${plan.plan_id}`;
-  if (ensuredPlansCache.has(cacheKey)) {
+  if (!force && ensuredPlansCache.has(cacheKey)) {
     return plan.plan_id;
   }
 
   const baseUrl = getCashfreeBaseUrl();
+  const headers = getCashfreeHeaders();
+
+  // 1. Check if plan already exists via GET /pg/plans/{plan_id}
+  const getRes = await fetch(`${baseUrl}/plans/${encodeURIComponent(plan.plan_id)}`, {
+    method: 'GET',
+    headers
+  });
+  const getData = await getRes.json().catch(() => ({}));
+  const getMsg = String(getData?.message || '').toLowerCase();
+
+  if (getRes.ok && getData?.plan_id) {
+    ensuredPlansCache.add(cacheKey);
+    return plan.plan_id;
+  }
+
+  if (getRes.status === 401 || getRes.status === 403) {
+    const authErr = new Error(getData?.message || `Cashfree authentication failed (${getRes.status})`);
+    authErr.statusCode = getRes.status;
+    authErr.cashfreeError = getData;
+    throw authErr;
+  }
+
+  const isMissing =
+    getRes.status === 404 ||
+    getMsg.includes('does not exist') ||
+    getMsg.includes('not exist') ||
+    getMsg.includes('not found');
+
+  if (!isMissing && !getRes.ok) {
+    console.warn(`[cashfree] GET /plans/${plan.plan_id} unexpected (${getRes.status}):`, getData?.message || getData);
+  }
+
+  // 2. Plan is missing -> create via POST /pg/plans (PERIODIC, MONTH, INR, max_amount = amount)
   const planPayload = {
     plan_id: plan.plan_id,
     plan_name: plan.plan_name,
@@ -133,26 +168,55 @@ async function ensureCashfreePlan(plan) {
     plan_max_cycles: 120,
     plan_intervals: plan.intervals,
     plan_interval_type: plan.interval_type,
-    plan_note: `${plan.display_name} 7-day free trial (₹1 refundable auth today, then ₹${plan.amount}/month)`
+    plan_note: `${plan.display_name} 7 day free trial INR 1 auth then INR ${plan.amount} monthly`
   };
 
-  try {
-    const res = await fetch(`${baseUrl}/plans`, {
-      method: 'POST',
-      headers: getCashfreeHeaders(),
-      body: JSON.stringify(planPayload)
-    });
-    const data = await res.json().catch(() => ({}));
-    const msg = String(data?.message || '').toLowerCase();
-    if (res.ok || res.status === 409 || msg.includes('already exist')) {
-      ensuredPlansCache.add(cacheKey);
-      return plan.plan_id;
-    }
-    console.warn(`[cashfree] POST /plans notice (${res.status}):`, data?.message || data);
-  } catch (err) {
-    console.warn('[cashfree] ensureCashfreePlan notice:', err.message);
+  const postRes = await fetch(`${baseUrl}/plans`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(planPayload)
+  });
+  const postRawText = await postRes.text().catch(() => '');
+  let postData = {};
+  try { postData = postRawText ? JSON.parse(postRawText) : {}; } catch (_) {}
+  const postMsg = String(postData?.message || '').toLowerCase();
+
+  if (postRes.ok || postRes.status === 409 || postMsg.includes('already exist')) {
+    ensuredPlansCache.add(cacheKey);
+    return plan.plan_id;
   }
-  return plan.plan_id;
+
+  console.error(`[cashfree] POST /plans failed (${postRes.status}):`, postRawText.slice(0, 400));
+  const errMsg = postData?.message || postData?.error_description || postData?.error || `Cashfree POST /plans failed (HTTP ${postRes.status})`;
+  const err = new Error(errMsg);
+  err.statusCode = postRes.status;
+  err.cashfreeError = postData;
+  throw err;
+}
+
+/**
+ * Ensures all Bella recurring plans (bella-solo, bella-growth, bella-pro) exist in Cashfree.
+ */
+async function ensureAllCashfreePlans({ force = false, requiredPlanKey = null } = {}) {
+  const plans = Object.values(BELLA_PLANS);
+  const results = {};
+
+  await Promise.all(
+    plans.map(async (p) => {
+      try {
+        await ensureCashfreePlan(p, { force });
+        results[p.key] = { ok: true, plan_id: p.plan_id };
+      } catch (err) {
+        if (requiredPlanKey && p.key === requiredPlanKey) {
+          throw err;
+        }
+        results[p.key] = { ok: false, error: err.message };
+        console.warn(`[cashfree] ensure plan ${p.plan_id} notice:`, err.message);
+      }
+    })
+  );
+
+  return results;
 }
 
 /**
@@ -174,7 +238,8 @@ async function createCashfreeSubscription({
     throw new Error(`Unsupported Bella plan: ${planKey}`);
   }
 
-  const planId = await ensureCashfreePlan(plan);
+  await ensureAllCashfreePlans({ requiredPlanKey: plan.key });
+  const planId = plan.plan_id;
 
   const now = new Date();
   const trialEndDate = new Date(now.getTime() + plan.trial_days * 24 * 60 * 60 * 1000);
@@ -213,15 +278,40 @@ async function createCashfreeSubscription({
   };
 
   const baseUrl = getCashfreeBaseUrl();
-  const response = await fetch(`${baseUrl}/subscriptions`, {
+  let response = await fetch(`${baseUrl}/subscriptions`, {
     method: 'POST',
     headers: getCashfreeHeaders(),
     body: JSON.stringify(payload)
   });
 
-  const data = await response.json().catch(() => ({}));
+  let rawText = await response.text().catch(() => '');
+  let data = {};
+  try { data = rawText ? JSON.parse(rawText) : {}; } catch (_) {}
+
   if (!response.ok) {
-    const errMsg = data?.message || data?.error_description || `Cashfree API returned HTTP ${response.status}`;
+    const errText = String(data?.message || data?.error_description || rawText || '').toLowerCase();
+    if (errText.includes('plan') && (errText.includes('not exist') || errText.includes('not found'))) {
+      ensuredPlansCache.delete(`${getCashfreeMode()}:${plan.plan_id}`);
+      await ensureCashfreePlan(plan, { force: true });
+      response = await fetch(`${baseUrl}/subscriptions`, {
+        method: 'POST',
+        headers: getCashfreeHeaders(),
+        body: JSON.stringify(payload)
+      });
+      rawText = await response.text().catch(() => '');
+      try { data = rawText ? JSON.parse(rawText) : {}; } catch (_) { data = {}; }
+    }
+  }
+
+  if (!response.ok) {
+    console.error(`[cashfree] POST /subscriptions failed (${response.status}) at ${baseUrl}:`, rawText.slice(0, 500));
+    const isHtml = rawText.trim().startsWith('<');
+    const fallbackSnippet = rawText && !isHtml ? rawText.trim().slice(0, 220) : '';
+    const cleanGatewayError =
+      response.status === 403
+        ? `Cashfree Subscriptions authorization failed (HTTP 403 in ${getCashfreeMode()} mode). Verify Subscriptions is active and server IP access is allowed in Cashfree.`
+        : `Cashfree API returned HTTP ${response.status} (${getCashfreeMode()})`;
+    const errMsg = data?.message || data?.error_description || data?.error || fallbackSnippet || cleanGatewayError;
     const err = new Error(errMsg);
     err.statusCode = response.status;
     err.cashfreeError = data;
@@ -336,6 +426,7 @@ module.exports = {
   formatIstIso,
   normalizeCashfreePhone,
   ensureCashfreePlan,
+  ensureAllCashfreePlans,
   createCashfreeSubscription,
   getCashfreeSubscription,
   cancelCashfreeSubscription,

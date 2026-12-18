@@ -540,7 +540,7 @@ app.post('/api/webhooks/cashfree', express.raw({ type: 'application/json' }), as
 
   const mergedPlan = {
     key: existing?.plan?.key || planMatch?.key || 'solo',
-    id: planDetails.plan_id || existing?.plan?.id || planMatch?.plan_id || 'bella_solo_monthly',
+    id: planDetails.plan_id || existing?.plan?.id || planMatch?.plan_id || cashfreeService.BELLA_PLANS.solo.plan_id,
     name: planDetails.plan_name || existing?.plan?.name || planMatch?.plan_name || 'Bella Monthly',
     amount: Number(planDetails.plan_amount || existing?.plan?.amount || planMatch?.amount || 999),
     currency: String(planDetails.plan_currency || existing?.plan?.currency || 'INR').toUpperCase()
@@ -4162,4 +4162,9 @@ mainServer.on('error', (err) => {
 });
 mainServer.listen(CLOUD_RUN_PORT, '0.0.0.0', () => {
   console.log(`Server listening on port ${CLOUD_RUN_PORT}`);
+  if (cashfreeService.isCashfreeConfigured()) {
+    cashfreeService.ensureAllCashfreePlans().catch((err) => {
+      console.warn('[cashfree] startup plan sync notice:', err.message);
+    });
+  }
 });
