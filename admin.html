@@ -967,8 +967,8 @@ const BELLA = {
   links: {
     USD: { monthly: { solo: 'https://buy.stripe.com/5kQ9AVeD97QX8Yv9yZ6EU0k', growth: 'https://buy.stripe.com/8x2fZj7aH7QX2A77qR6EU0l', pro: 'https://buy.stripe.com/4gM00l3Yv2wD2A76mN6EU0m' },
            yearly: { solo: 'https://buy.stripe.com/eVq6oJ1Qn5IPfmT4eF6EU0f', growth: 'https://buy.stripe.com/8x2fZj1Qn9Z5fmT7qR6EU0g', pro: 'https://buy.stripe.com/8x27sN3YvfjpeiP5iJ6EU0h' } },
-    INR: { monthly: { solo: 'https://rzp.io/rzp/aUvhVdX', growth: 'https://rzp.io/rzp/3CKLZoQA', pro: 'https://rzp.io/rzp/s77jGJRk' },
-           yearly: { solo: 'https://rzp.io/rzp/fX36cAf', growth: 'https://rzp.io/rzp/O4yuwWqY', pro: 'https://rzp.io/rzp/VcOfpiv' } }
+    INR: { monthly: { solo: 'https://payments.cashfree.com/forms/Bella', growth: 'https://payments.cashfree.com/forms/Bella', pro: 'https://payments.cashfree.com/forms/Bella' },
+           yearly: { solo: '', growth: '', pro: '' } }
   },
   names: { solo: 'Solo', growth: 'Growth', pro: 'Pro' }
 };
@@ -985,14 +985,95 @@ function planLabel(x) { const g = guessPlan(x); return g.plan ? 'Bella ' + BELLA
 function payRows() {
   const all = S.data.bellaPayments || [], key = x => String(x.email || x.phone || '').toLowerCase();
   return all.map(x => {
-    let v = x.status === 'paid' ? 'Paid' : x.status === 'abandoned' ? 'Abandoned' : 'Failed';
-    if (v !== 'Paid' && key(x) && all.some(y => y.status === 'paid' && key(y) === key(x) && ts(y.createdAt) >= ts(x.createdAt))) v = 'Recovered';
+    let v = x.status === 'paid' ? 'Paid' : x.status === 'trial_active' ? 'Trial' : x.status === 'cancelled' ? 'Cancelled' : x.status === 'abandoned' ? 'Abandoned' : 'Failed';
+    if (v !== 'Paid' && v !== 'Trial' && v !== 'Cancelled' && key(x) && all.some(y => y.status === 'paid' && key(y) === key(x) && ts(y.createdAt) >= ts(x.createdAt))) v = 'Recovered';
     if (v !== 'Paid' && x.followUp === 'Recovered') v = 'Recovered';
     return { ...x, view: v };
   }).sort((a, b) => ts(b.createdAt) - ts(a.createdAt));
 }
-function payPill(v) { const t = { Paid: 'good', Recovered: 'good', Failed: 'bad', Abandoned: 'warn' }[v] || 'info'; return `<span class="pill ${t}">${ICON[t]}${esc(v)}</span>`; }
+function payPill(v) { const t = { Paid: 'good', Trial: 'good', Recovered: 'good', Failed: 'bad', Abandoned: 'warn', Cancelled: 'info' }[v] || 'info'; return `<span class="pill ${t}">${ICON[t]}${esc(v)}</span>`; }
 function bindPayOpeners() { $$('[data-pay]').forEach(el => { const go = () => openPay(el.dataset.pay); el.addEventListener('click', go); el.addEventListener('keydown', e => { if (e.key === 'Enter') go(); }); }); }
+async function loadCfSubsIntoPanel() {
+  const box = document.getElementById('cf-subs-panel');
+  if (!box) return;
+  try {
+    const tok = await idToken();
+    const res = await fetch('/api/admin/bella/subscriptions', { headers: tok ? { Authorization: 'Bearer ' + tok } : {} });
+    if (!res.ok) {
+      box.innerHTML = '<div class="card empty">Sign in as admin to view Cashfree 7-day trial subscriptions.</div>';
+      return;
+    }
+    const j = await res.json();
+    const subs = j.subscriptions || [];
+    const pill = (st) => {
+      const cls = st === 'ACTIVE' ? 'good' : st === 'PAST_DUE' ? 'warn' : (st === 'SUSPENDED' || st === 'AUTH_FAILED' ? 'bad' : 'info');
+      return `<span class="pill ${cls}">${esc(st || 'INITIALIZED')}</span>`;
+    };
+    const fmtD = (iso) => iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) : '—';
+    box.innerHTML = `
+      <div class="top" style="margin-top:28px">
+        <div><h2 style="margin:0;font-size:1.15rem">Cashfree 7-Day Free Trials &amp; Subscriptions</h2>
+        <p style="margin:4px 0 0;color:var(--mute);font-size:.88rem">Environment: <b>${esc((j.cashfree_mode || 'sandbox').toUpperCase())}</b>${j.cashfree_configured ? '' : ' · Credentials not yet configured in server env'}</p></div>
+        <div class="top-actions"><button class="btn btn--sm" id="cf-run-reminders" type="button">Run Day-5 Reminders</button></div>
+      </div>
+      ${subs.length ? `<div class="table-wrap"><table><thead><tr><th>Host</th><th>Plan</th><th>Status</th><th>First / Next Charge</th><th>Day-5 Email</th><th>Grace Ends</th><th>Actions</th></tr></thead><tbody>
+        ${subs.map(s => `<tr>
+          <td class="lead-cell"><b style="font-weight:500">${esc(s.customer?.name || 'Host')}</b><span class="sub">${esc(s.customer?.email || '')}${s.customer?.phone ? ' · ' + esc(s.customer.phone) : ''}</span><span class="sub" style="font-family:monospace">${esc(s.subscription_id)}</span></td>
+          <td>Bella ${esc(s.plan?.key || '')} <span class="sub">${money(s.plan?.amount || 0, 'INR')}/mo</span></td>
+          <td>${pill(s.status)}${s.trial_active ? '<span class="sub">7-day trial</span>' : s.paid_active ? '<span class="sub">Paid cycle</span>' : ''}</td>
+          <td>${esc(fmtD(s.next_schedule_date || s.next_charge_date))}</td>
+          <td>${s.day5_reminder_sent_at ? '<span class="pill good">Sent</span>' : 'Pending'}</td>
+          <td>${s.grace_period_end ? esc(fmtD(s.grace_period_end)) : '—'}</td>
+          <td>${!['CANCELLED', 'EXPIRED', 'SUSPENDED'].includes(s.status) ? `<button class="btn btn--sm" data-cf-cancel="${esc(s.subscription_id)}" type="button">Cancel</button>` : '—'}</td>
+        </tr>`).join('')}
+      </tbody></table></div>` : '<div class="card empty">No Cashfree 7-day trial subscriptions created yet.</div>'}`;
+
+    const remBtn = document.getElementById('cf-run-reminders');
+    if (remBtn) {
+      remBtn.addEventListener('click', async () => {
+        remBtn.disabled = true;
+        remBtn.textContent = 'Running…';
+        try {
+          const r = await fetch('/api/bella/subscriptions/run-reminders', { method: 'POST', headers: tok ? { Authorization: 'Bearer ' + tok } : {} });
+          const resJson = await r.json();
+          toast('Lifecycle sweep complete', `Checked ${resJson.checked || 0} · Day-5 sent: ${resJson.day5_sent || 0} · Suspended: ${resJson.suspended || 0}`);
+          loadCfSubsIntoPanel();
+        } catch (e) {
+          toast('Sweep error', e.message || 'Failed');
+          remBtn.disabled = false;
+          remBtn.textContent = 'Run Day-5 Reminders';
+        }
+      });
+    }
+    box.querySelectorAll('[data-cf-cancel]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const sid = btn.getAttribute('data-cf-cancel');
+        btn.disabled = true;
+        btn.textContent = 'Cancelling…';
+        try {
+          const r = await fetch('/api/bella/subscriptions/' + encodeURIComponent(sid) + '/cancel', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) },
+            body: JSON.stringify({ reason: 'Cancelled by admin' })
+          });
+          const resJson = await r.json();
+          if (r.ok && resJson.ok) {
+            toast('Subscription cancelled', sid);
+            loadCfSubsIntoPanel();
+          } else {
+            toast('Cancel failed', resJson.error || 'Error');
+            btn.disabled = false;
+            btn.textContent = 'Cancel';
+          }
+        } catch (e) {
+          toast('Cancel failed', e.message || 'Error');
+          btn.disabled = false;
+          btn.textContent = 'Cancel';
+        }
+      });
+    });
+  } catch (_) {}
+}
 function bella() {
   const u = S.ui.bella, rows = payRows(), q = u.q.trim().toLowerCase(), since = Date.now() - 30 * 86400000;
   const r30 = rows.filter(x => ts(x.createdAt) > since);
@@ -1000,24 +1081,26 @@ function bella() {
   const failed = r30.filter(x => x.view === 'Failed' || x.view === 'Recovered'), rec = r30.filter(x => x.view === 'Recovered').length;
   const list = rows.filter(x => (u.status === 'all' || x.view === u.status) && (!q || JSON.stringify(x).toLowerCase().includes(q)));
   $('#view').innerHTML = `
-    <div class="top"><div><h1>Bella payments</h1><p>Paid, failed and unfinished checkouts from Razorpay (INR) and Stripe (USD). Failed ones can be retried with one tap.</p></div>
+    <div class="top"><div><h1>Bella payments</h1><p>Paid, trial, failed and unfinished checkouts from Cashfree, Razorpay (INR) and Stripe (USD).</p></div>
       <div class="top-actions"><button class="btn" id="csv" type="button">Export CSV</button></div></div>
     ${S.errors.bellaPayments ? `<div class="demo-bar" style="border-color:var(--bad);margin-bottom:16px">${esc(S.errors.bellaPayments)} <a class="btn btn--sm" href="#/setup">Open setup</a></div>` : ''}
     <div class="grid kpis" style="margin-bottom:16px">
-      ${kpi('Revenue · 30 days', money(rev('INR'), 'INR'), rev('USD') ? '+ ' + money(rev('USD'), 'USD') + ' from USD plans' : 'INR plans via Razorpay')}
+      ${kpi('Revenue · 30 days', money(rev('INR'), 'INR'), rev('USD') ? '+ ' + money(rev('USD'), 'USD') + ' from USD plans' : 'INR plans via Cashfree & Razorpay')}
       ${kpi('Paid · 30 days', r30.filter(x => x.status === 'paid').length, 'successful payments')}
       ${kpi('Failed · 30 days', failed.length, rows.filter(x => x.view === 'Failed' && !x.followUp).length + ' not followed up yet')}
       ${kpi('Recovered', failed.length ? Math.round(rec / failed.length * 100) + '%' : '—', rec + ' of ' + failed.length + ' failed payments later paid')}
     </div>
     <div class="toolbar"><label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="sr-only">Search payments</span><input id="q-bella" type="search" placeholder="Search name, email, phone, payment ID…" value="${esc(u.q)}" autocomplete="off"></label></div>
-    <div class="chips" role="group" aria-label="Filter payments" style="margin-bottom:14px">${['all', 'Failed', 'Abandoned', 'Recovered', 'Paid'].map(st => `<button class="chip" type="button" data-pst="${st}" aria-pressed="${u.status === st}">${st === 'all' ? 'All' : st}<small>${st === 'all' ? rows.length : rows.filter(x => x.view === st).length}</small></button>`).join('')}</div>
+    <div class="chips" role="group" aria-label="Filter payments" style="margin-bottom:14px">${['all', 'Trial', 'Failed', 'Abandoned', 'Recovered', 'Paid', 'Cancelled'].map(st => `<button class="chip" type="button" data-pst="${st}" aria-pressed="${u.status === st}">${st === 'all' ? 'All' : st}<small>${st === 'all' ? rows.length : rows.filter(x => x.view === st).length}</small></button>`).join('')}</div>
     ${!S.loaded.bellaPayments ? '<p class="empty">Loading…</p>' : list.length ? `<div class="table-wrap"><table><thead><tr><th>Customer</th><th>Plan</th><th>Amount</th><th>Status</th><th>Reason</th><th>Follow-up</th><th>When</th></tr></thead><tbody>
-      ${list.map(x => `<tr data-pay="${esc(x.id)}" tabindex="0"><td class="lead-cell"><b style="font-weight:500">${esc(x.name || x.email || 'Unknown')}</b><span class="sub">${esc(x.email || x.phone || '')}</span></td><td data-l="Plan">${esc(planLabel(x))}</td><td data-l="Amount">${money(x.amount, x.currency)}<span class="sub">${esc(x.gateway === 'stripe' ? 'Stripe' : 'Razorpay')}</span></td><td data-l="Status">${payPill(x.view)}</td><td data-l="Reason" title="${esc(x.reason || '')}">${esc(x.reason || '—')}</td><td data-l="Follow-up">${esc(x.view === 'Paid' ? '—' : (x.followUp || 'New'))}</td><td data-l="When" title="${esc(full(x.createdAt))}">${ago(x.createdAt)}</td></tr>`).join('')}
-    </tbody></table></div><p class="count-line">${list.length} of ${rows.length}</p>` : `<div class="card empty">${rows.length ? 'No matches.' : 'No Bella payments recorded yet. They appear here as soon as the Razorpay and Stripe webhooks are connected (see Setup).'}</div>`}`;
+      ${list.map(x => `<tr data-pay="${esc(x.id)}" tabindex="0"><td class="lead-cell"><b style="font-weight:500">${esc(x.name || x.email || 'Unknown')}</b><span class="sub">${esc(x.email || x.phone || '')}</span></td><td data-l="Plan">${esc(planLabel(x))}</td><td data-l="Amount">${money(x.amount, x.currency)}<span class="sub">${esc(x.gateway === 'stripe' ? 'Stripe' : x.gateway === 'cashfree' ? 'Cashfree' : 'Razorpay')}</span></td><td data-l="Status">${payPill(x.view)}</td><td data-l="Reason" title="${esc(x.reason || '')}">${esc(x.reason || '—')}</td><td data-l="Follow-up">${esc(x.view === 'Paid' ? '—' : (x.followUp || 'New'))}</td><td data-l="When" title="${esc(full(x.createdAt))}">${ago(x.createdAt)}</td></tr>`).join('')}
+    </tbody></table></div><p class="count-line">${list.length} of ${rows.length}</p>` : `<div class="card empty">${rows.length ? 'No matches.' : 'No Bella payments recorded yet. They appear here as soon as webhooks are connected.'}</div>`}
+    <div id="cf-subs-panel" style="margin-top:20px"><p class="empty">Loading Cashfree subscriptions…</p></div>`;
   $('#q-bella').addEventListener('input', e => { u.q = e.target.value; render(); });
   $$('[data-pst]').forEach(b => b.addEventListener('click', () => { u.status = b.dataset.pst; render(); }));
   $('#csv').addEventListener('click', () => csv('bella-payments-' + new Date().toISOString().slice(0, 10) + '.csv', list.map(x => ({ ...x, planText: planLabel(x) })), [['createdAt', 'When'], ['name', 'Name'], ['email', 'Email'], ['phone', 'Phone'], ['planText', 'Plan'], ['currency', 'Currency'], ['amount', 'Amount'], ['gateway', 'Gateway'], ['view', 'Status'], ['reason', 'Reason'], ['followUp', 'Follow-up'], ['paymentId', 'Payment ID'], ['adminNotes', 'Notes']]));
   bindPayOpeners();
+  loadCfSubsIntoPanel();
 }
 
 /* ===================== Free Audit Leads ===================== */

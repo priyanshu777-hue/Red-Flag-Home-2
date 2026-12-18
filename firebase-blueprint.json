@@ -174,6 +174,62 @@
         "updated_at": { "type": "string" }
       },
       "required": ["visitor_uuid", "event_name", "email_to", "email_status"]
+    },
+    "BellaSubscription": {
+      "title": "Bella Cashfree Subscription",
+      "description": "Cashfree subscription mandate, 7-day trial state, billing schedule, and grace period tracking",
+      "type": "object",
+      "properties": {
+        "subscription_id": { "type": "string" },
+        "cf_subscription_id": { "type": "string" },
+        "subscription_session_id": { "type": "string" },
+        "plan": { "type": "object" },
+        "customer": { "type": "object" },
+        "customer_email": { "type": "string" },
+        "trial_end": { "type": "string" },
+        "status": { "type": "string" },
+        "trial_active": { "type": "boolean" },
+        "access_active": { "type": "boolean" },
+        "next_charge_date": { "type": "string" },
+        "next_schedule_date": { "type": "string" },
+        "grace_period_end": { "type": "string" },
+        "payment_failure_count": { "type": "number" },
+        "last_failure_reason": { "type": "string" },
+        "day5_reminder_sent_at": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["subscription_id", "plan", "customer", "status"]
+    },
+    "SubscriptionWebhookEvent": {
+      "title": "Cashfree Subscription Webhook Event",
+      "description": "Idempotency ledger for Cashfree subscription webhooks",
+      "type": "object",
+      "properties": {
+        "event_key": { "type": "string" },
+        "event_type": { "type": "string" },
+        "subscription_id": { "type": "string" },
+        "status": { "type": "string" },
+        "received_at": { "type": "string" },
+        "processed_at": { "type": "string" }
+      },
+      "required": ["event_key", "status"]
+    },
+    "SubscriptionEmailLog": {
+      "title": "Bella Subscription Email Log",
+      "description": "Day 5 reminders, trial welcome, Day 7 charge receipts, and failed payment notices",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "subscription_id": { "type": "string" },
+        "email_type": { "type": "string" },
+        "idempotency_key": { "type": "string" },
+        "to": { "type": "string" },
+        "subject": { "type": "string" },
+        "status": { "type": "string" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["id", "subscription_id", "email_type", "status"]
     }
   },
   "firestore": {
@@ -206,6 +262,21 @@
       "path": "free_audit_email_notifications/{notificationId}",
       "schema": "FreeAuditEmailNotification",
       "description": "Audit email notification delivery logs and retry records"
+    },
+    "bella_subscriptions": {
+      "path": "bella_subscriptions/{subscriptionId}",
+      "schema": "BellaSubscription",
+      "description": "Bella 7-day free trial and recurring Cashfree subscriptions"
+    },
+    "subscription_webhook_events": {
+      "path": "subscription_webhook_events/{eventKey}",
+      "schema": "SubscriptionWebhookEvent",
+      "description": "Idempotency registry for Cashfree webhooks"
+    },
+    "subscription_email_logs": {
+      "path": "subscription_email_logs/{logId}",
+      "schema": "SubscriptionEmailLog",
+      "description": "Sent trial reminders, receipts, and failure notices"
     }
   }
 }

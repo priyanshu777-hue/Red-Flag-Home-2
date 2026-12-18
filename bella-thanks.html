@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Payment · Bella by Red Flag Homes</title>
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&display=swap" rel="stylesheet">
+<style>
+  /* Bella checkout return: confirms the payment with the server, then shows the bill (or Try again / WhatsApp). */
+  :root { --ink: #0B0A0C; --paper: #FBF8F3; --sand: #EFE5D6; --card: #FFFFFF; --line: rgba(11,10,12,.1); --mute: #6B635A; --red: #C8102E; --gold: #8A6A35; --ok: #2E8B57;
+    --font-display: "Outfit", system-ui, sans-serif; --font-body: "DM Sans", system-ui, sans-serif; color-scheme: light; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { min-height: 100vh; background: radial-gradient(70% 50% at 50% 0%, #F3E6D3, var(--paper) 70%); color: var(--ink); font: 400 16px/1.55 var(--font-body); -webkit-font-smoothing: antialiased; }
+  a { color: inherit; }
+  :focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
+  [hidden] { display: none !important; }
+  .wrap { width: min(640px, 100% - 32px); margin: 0 auto; padding: 28px 0 64px; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 28px; }
+  .logo { font: 600 1.5rem/1 var(--font-display); letter-spacing: -.04em; text-decoration: none; }
+  .logo i { display: inline-block; width: .3em; height: .3em; margin-left: .04em; border-radius: 50%; background: var(--red); }
+  .logo small { font: 400 .8rem var(--font-body); letter-spacing: 0; color: var(--mute); margin-left: 6px; }
+  h1 { font: 600 clamp(2rem, 1.4rem + 3vw, 2.8rem)/1.05 var(--font-display); letter-spacing: -.03em; margin: 10px 0 10px; }
+  .lede { color: var(--mute); margin: 0 0 24px; font-size: 1.05rem; }
+  .badge { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font: 600 .82rem var(--font-display); }
+  .badge.ok { background: #E3F2EA; color: #1D6B41; } .badge.bad { background: #FBE4E6; color: #9C0C24; } .badge.wait { background: #F3EBDD; color: var(--gold); }
+  .badge svg { width: 14px; height: 14px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 10px 22px; border-radius: 999px; border: 1px solid var(--ink); background: transparent; color: var(--ink); font: 600 .95rem var(--font-display); text-decoration: none; cursor: pointer; }
+  .btn--red { background: var(--red); border-color: var(--red); color: #fff; box-shadow: 0 12px 24px -12px rgba(200,16,46,.6); }
+  .btn--ink { background: var(--ink); color: #fff; }
+  .btn svg { width: 18px; height: 18px; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 22px 0 0; }
+
+  /* the bill */
+  .bill { background: var(--card); border-radius: 24px; padding: clamp(20px, 4vw, 32px); box-shadow: 0 30px 60px -36px rgba(60,40,20,.45); border: 1px solid var(--line); position: relative; overflow: hidden; }
+  .bill::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 12px; background: radial-gradient(circle at 8px 0, transparent 7px, var(--card) 7.5px) repeat-x; background-size: 16px 12px; transform: rotate(180deg); }
+  .bill-head { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-bottom: 18px; border-bottom: 1px dashed var(--line); }
+  .bill-head b { display: block; font: 600 1.1rem var(--font-display); }
+  .bill-head small { color: var(--mute); font-size: .85rem; display: block; }
+  .bill-head .r { text-align: right; }
+  .bill-sec { padding: 16px 0; border-bottom: 1px dashed var(--line); }
+  .bill-sec h2 { font: 600 .75rem var(--font-display); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); margin: 0 0 8px; }
+  .item { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; }
+  .item span { color: var(--mute); font-size: .9rem; display: block; }
+  .total { display: flex; justify-content: space-between; align-items: baseline; padding: 18px 0 6px; font: 600 1.35rem var(--font-display); }
+  .kv { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 6px 14px; font-size: .92rem; }
+  .kv dt { color: var(--mute); } .kv dd { margin: 0; word-break: break-all; }
+  .txn { display: inline-flex; align-items: center; gap: 8px; font-family: ui-monospace, Menlo, monospace; font-size: .9rem; }
+  .copy { border: 1px solid var(--line); background: transparent; border-radius: 8px; padding: 2px 8px; font: 500 .75rem var(--font-body); cursor: pointer; }
+  .fine { color: var(--mute); font-size: .8rem; margin: 14px 0 0; }
+
+  /* account + next steps */
+  .panel { margin-top: 18px; padding: 20px; border-radius: 20px; background: var(--ink); color: #F4EFE8; display: grid; gap: 10px; }
+  .panel h2 { margin: 0; font: 600 1.15rem var(--font-display); }
+  .panel p { margin: 0; color: #CFC6BA; font-size: .95rem; }
+  .panel .btn { border-color: rgba(244,239,232,.4); color: #F4EFE8; }
+  .panel .btn--red { border-color: var(--red); }
+  .panel .msg { font-size: .88rem; color: #E9D7A9; min-height: 1.2em; }
+  .steps { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 10px; }
+  .steps li { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+  .steps i { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--sand); display: grid; place-items: center; font: 600 .8rem var(--font-display); font-style: normal; }
+
+  .spin { width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--sand); border-top-color: var(--red); animation: spin 1s linear infinite; margin: 30px 0 18px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .center { text-align: left; }
+  @media (max-width: 520px) { .kv { grid-template-columns: minmax(0, 1fr); gap: 0; } .kv dd { margin-bottom: 8px; } .bill-head .r { text-align: left; } .actions .btn { flex: 1 1 100%; } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+
+  /* Print / Save as PDF: only the bill */
+  @media print {
+    body { background: #fff; }
+    .top .btn, .actions, .panel, .steps, .no-print, h1, .lede, .badge { display: none !important; }
+    .wrap { width: 100%; padding: 0; }
+    .bill { box-shadow: none; border: 1px solid #ccc; }
+    .bill::after { display: none; }
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="top"><a class="logo" href="/bella/">Bella<i></i><small>by Red Flag Homes</small></a><a class="btn no-print" href="/" style="min-height:40px;padding:6px 16px;font-size:.85rem">redflaghomes.in</a></div>
+
+  <!-- checking -->
+  <section id="s-check" class="center" aria-live="polite">
+    <div class="spin" aria-hidden="true"></div>
+    <h1>Confirming your payment…</h1>
+    <p class="lede" id="check-msg">This takes a few seconds. Please don’t close this page.</p>
+  </section>
+
+  <!-- paid -->
+  <section id="s-paid" hidden>
+    <span class="badge ok" id="paid-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="m5 12 5 5 9-10"/></svg><span id="paid-badge-text">Payment successful</span></span>
+    <h1 id="paid-title">Welcome to Bella.</h1>
+    <p class="lede" id="paid-lede">Your bill and your setup guide are below. We’ve also emailed the setup guide to you.</p>
+    <div id="cf-grace-banner" hidden style="margin:0 0 18px;padding:14px 16px;border-radius:16px;background:#FBE4E6;border:1px solid rgba(156,12,36,0.22);color:#7E0B1E;font-size:.94rem;"></div>
+    <article class="bill" id="bill" aria-label="Invoice and payment confirmation"></article>
+    <div class="actions">
+      <button class="btn btn--ink" type="button" id="print"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6z"/></svg>Download / print bill</button>
+      <a class="btn" id="paid-mail" href="mailto:hello@redflaghomes.in">Email support</a>
+      <a class="btn" id="paid-wa" target="_blank" rel="noopener">WhatsApp us</a>
+      <button class="btn" type="button" id="cf-cancel-btn" hidden style="border-color:rgba(200,16,46,.45);color:#9C0C24;">Cancel subscription</button>
+    </div>
+    <p class="fine" id="cf-cancel-msg" role="status" hidden></p>
+    <section class="panel" id="account" hidden>
+      <h2 id="acc-title">Your Red Flag account is ready</h2>
+      <p id="acc-text"></p>
+      <div class="actions" style="margin-top:6px">
+        <button class="btn btn--red" type="button" id="set-pass">Set your password</button>
+        <a class="btn" href="/">Go to Red Flag Homes</a>
+      </div>
+      <p class="msg" id="acc-msg" role="status"></p>
+    </section>
+<style>
+  .sg { --sg-ink: #141217; --sg-mute: #6B635A; --sg-line: rgba(20,18,23,.09); --sg-card: #fff; --sg-red: #E8335B; --sg-purple: #8B4FE0; --sg-gold: #E5A53A; --sg-green: #3E9B5B;
+    position: relative; margin: 26px 0 0; padding: 22px 16px 18px; border-radius: 28px; background: linear-gradient(180deg, #FBEFEA 0%, #F7F1EE 40%, #F6F2F0 100%); border: 1px solid var(--sg-line); color: var(--sg-ink); font-family: "Outfit", "DM Sans", system-ui, sans-serif; overflow: hidden; }
+  .sg * { box-sizing: border-box; }
+  .sg-hero { display: grid; grid-template-columns: minmax(0, 1fr) 112px; gap: 8px; align-items: end; padding: 0 4px 6px; }
+  .sg-hero h2 { margin: 0 0 6px; font: 700 clamp(1.9rem, 1.2rem + 3vw, 2.5rem)/1 "Outfit", system-ui, sans-serif; letter-spacing: -.035em; }
+  .sg-hero h2 em { font-style: normal; color: var(--sg-red); }
+  .sg-hero p { margin: 0; color: var(--sg-mute); font-size: .98rem; line-height: 1.45; }
+  .sg-hero img { width: 112px; height: 112px; border-radius: 50%; object-fit: cover; border: 4px solid #fff; box-shadow: 0 14px 30px -14px rgba(80,40,30,.5); }
+  .sg-list { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 14px; position: relative; }
+  .sg-step { position: relative; display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 12px; }
+  .sg-step:not(:last-child)::before { content: ""; position: absolute; left: 18px; top: 42px; bottom: -14px; border-left: 2px dashed rgba(20,18,23,.14); }
+  .sg-num { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; color: #fff; font: 700 1.05rem "Outfit", system-ui, sans-serif; box-shadow: 0 8px 18px -8px currentColor; position: relative; z-index: 1; }
+  .sg-num.c1 { background: var(--sg-red); } .sg-num.c2 { background: var(--sg-purple); } .sg-num.c3 { background: var(--sg-gold); } .sg-num.c4 { background: var(--sg-green); } .sg-num.c5 { background: var(--sg-purple); }
+  .sg-body h3 { margin: 6px 0 2px; font: 600 1.08rem "Outfit", system-ui, sans-serif; letter-spacing: -.01em; }
+  .sg-body > p { margin: 0 0 10px; color: var(--sg-mute); font-size: .92rem; line-height: 1.45; }
+  .sg-card { background: var(--sg-card); border: 1px solid var(--sg-line); border-radius: 18px; padding: 12px; box-shadow: 0 16px 30px -24px rgba(60,30,20,.35); }
+  .sg-email { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 12px 12px 16px; border-radius: 14px; background: #F4F1EF; font: 500 .98rem "DM Sans", system-ui, sans-serif; flex-wrap: wrap; }
+  .sg-email > span { white-space: nowrap; }
+  .sg-copy { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--sg-line); background: #fff; color: var(--sg-ink); font: 600 .85rem "Outfit", system-ui, sans-serif; cursor: pointer; }
+  .sg-copy svg { width: 16px; height: 16px; }
+  .sg-mock { display: grid; grid-template-columns: 42% 58%; padding: 0; overflow: hidden; }
+  .sg-nav { padding: 12px 8px; border-right: 1px solid var(--sg-line); display: grid; gap: 2px; align-content: start; font-size: .82rem; }
+  .sg-nav b { display: flex; align-items: center; gap: 6px; padding: 2px 8px 8px; color: var(--sg-red); font: 700 .9rem "Outfit", system-ui, sans-serif; }
+  .sg-nav span { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 10px; color: #3b3640; }
+  .sg-nav span.on { background: #FCE4EA; color: var(--sg-ink); font-weight: 600; }
+  .sg-nav svg, .sg-side svg { width: 15px; height: 15px; flex: none; }
+  .sg-side { padding: 12px 10px; display: grid; gap: 6px; align-content: start; font-size: .82rem; }
+  .sg-side > b { font: 600 .9rem "Outfit", system-ui, sans-serif; }
+  .sg-pics { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 4px; }
+  .sg-pics i { display: block; aspect-ratio: 4/3; border-radius: 8px; background: linear-gradient(135deg, #D9C2AE, #A98B74 60%, #6E5646); }
+  .sg-pics i + i { background: linear-gradient(135deg, #EEE6DD, #CDBFB2 60%, #A99B8E); }
+  .sg-side span { display: flex; align-items: center; gap: 8px; padding: 6px 6px; border-radius: 8px; color: #3b3640; }
+  .sg-side span.on { background: #FCE4EA; font-weight: 600; color: var(--sg-ink); }
+  .sg-cohost { display: grid; gap: 10px; }
+  .sg-cohost-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .sg-cohost-top b { font: 600 1rem "Outfit", system-ui, sans-serif; }
+  .sg-pill { padding: 9px 14px; border-radius: 12px; background: var(--sg-ink); color: #fff; font: 600 .85rem "Outfit", system-ui, sans-serif; white-space: nowrap; }
+  .sg-input { display: flex; justify-content: space-between; align-items: center; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--sg-line); background: #FAF8F7; font-size: .95rem; }
+  .sg-perm-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 8px; }
+  .sg-perm-top b { display: block; font: 600 .92rem "Outfit", system-ui, sans-serif; }
+  .sg-perm-top small { color: var(--sg-mute); font-size: .78rem; }
+  .sg-toggle { display: inline-flex; align-items: center; gap: 8px; font-size: .8rem; font-weight: 600; white-space: nowrap; }
+  .sg-toggle i { width: 34px; height: 20px; border-radius: 999px; background: var(--sg-green); position: relative; }
+  .sg-toggle i::after { content: ""; position: absolute; right: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; }
+  .sg-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; font-size: .88rem; }
+  .sg-checks li { display: flex; align-items: center; gap: 9px; }
+  .sg-checks li::before { content: ""; width: 18px; height: 18px; flex: none; border-radius: 5px; background: var(--sg-green) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4'%3E%3Cpath d='m5 12 5 5 9-10'/%3E%3C/svg%3E") center/12px no-repeat; }
+  .sg-save { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .sg-save .sg-pill { padding: 12px 26px; font-size: .95rem; }
+  .sg-foot { margin: 16px 4px 0; padding-top: 14px; border-top: 1px dashed rgba(20,18,23,.14); color: var(--sg-mute); font-size: .86rem; line-height: 1.5; }
+  .sg-foot a { color: var(--sg-ink); }
+  @media (max-width: 420px) { .sg-hero { grid-template-columns: minmax(0, 1fr) 84px; } .sg-hero img { width: 84px; height: 84px; } .sg-mock { grid-template-columns: 1fr; } .sg-nav { border-right: 0; border-bottom: 1px solid var(--sg-line); grid-template-columns: repeat(2, minmax(0, 1fr)); } .sg-nav b { grid-column: 1 / -1; } }
+  @media print { .sg { display: none !important; } }
+</style>
+<section class="sg" id="setup-guide" aria-labelledby="sg-title">
+  <div class="sg-hero">
+    <div>
+      <h2 id="sg-title">Setup <em>guide</em></h2>
+      <p>Add Bella as a co-host to your bnb listing in 5 simple steps. It takes about 60 seconds.</p>
+    </div>
+    <img src="https://cdn.jsdelivr.net/gh/priyanshu777-hue/red-flag-daily-use@b0c58373c2d2827d5fcac202aba3b9b04875e1e5/bella-assets/face-happy.webp" alt="Bella, your AI co-host" width="112" height="112" loading="lazy">
+  </div>
+  <ol class="sg-list">
+    <li class="sg-step"><span class="sg-num c1">1</span><div class="sg-body">
+      <h3>Copy Bella's email</h3>
+      <p>You'll use this email to add Bella as your co-host.</p>
+      <div class="sg-card"><div class="sg-email"><span>bella@redflaghomes.in</span>
+        <button class="sg-copy" type="button" data-sg-copy="bella@redflaghomes.in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span>Copy</span></button></div></div>
+    </div></li>
+    <li class="sg-step"><span class="sg-num c2">2</span><div class="sg-body">
+      <h3>Open your listing</h3>
+      <p>Go to your bnb host dashboard, open <b>Listings</b>, choose the listing you want Bella to manage and click <b>Co-hosts</b>.</p>
+      <div class="sg-card sg-mock" aria-hidden="true">
+        <div class="sg-nav"><b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 11 12 4l9 7v9H3z"/></svg>bnb</b>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z"/></svg>Home</span>
+          <span class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18"/></svg>Listings</span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>Calendar</span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v11H8l-4 4z"/></svg>Messages</span>
+        </div>
+        <div class="sg-side"><b>Your listing</b><div class="sg-pics"><i></i><i></i></div>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Listing details</span>
+          <span class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 11a3 3 0 1 0 0-6M21.5 20a5 5 0 0 0-4-4.9"/></svg>Co-hosts</span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M15 9h-4a2 2 0 0 0 0 4h2a2 2 0 0 1 0 4H9M12 6v2M12 16v2"/></svg>Pricing</span>
+        </div>
+      </div>
+    </div></li>
+    <li class="sg-step"><span class="sg-num c3">3</span><div class="sg-body">
+      <h3>Add Bella</h3>
+      <p>Click <b>Add co-host</b> (or <b>Invite a co-host</b>) and paste Bella's email.</p>
+      <div class="sg-card sg-cohost" aria-hidden="true"><div class="sg-cohost-top"><b>Co-hosts</b><span class="sg-pill">Add co-host</span></div>
+        <div class="sg-input"><span>bella@redflaghomes.in</span><span style="color:var(--sg-mute)">✕</span></div></div>
+    </div></li>
+    <li class="sg-step"><span class="sg-num c4">4</span><div class="sg-body">
+      <h3>Give full permission</h3>
+      <p>Choose <b>full access</b> so Bella can manage your listing completely.</p>
+      <div class="sg-card"><div class="sg-perm-top"><div><b>Host permissions</b><small>Choose what this co-host can do</small></div><span class="sg-toggle">Full access <i aria-hidden="true"></i></span></div>
+        <ul class="sg-checks"><li>Manage listing and settings</li><li>Respond to guests</li><li>Manage reservations</li><li>Manage calendar</li><li>Manage pricing</li><li>Handle cancellations and support</li></ul></div>
+    </div></li>
+    <li class="sg-step"><span class="sg-num c5">5</span><div class="sg-body">
+      <h3>Save</h3>
+      <div class="sg-card sg-save"><p style="margin:0;color:var(--sg-mute);font-size:.92rem">Click <b style="color:var(--sg-ink)">Save</b> or <b style="color:var(--sg-ink)">Send invite</b>. We accept the invite and Bella goes live, usually within a few hours.</p><span class="sg-pill" aria-hidden="true">Save</span></div>
+    </div></li>
+  </ol>
+  <p class="sg-foot">Have more than one listing? Repeat steps 2 to 5 for each listing your plan covers. Stuck? WhatsApp us at <a href="https://wa.me/918881306632?text=Hi%20Red%20Flag%2C%20I%20need%20help%20adding%20Bella%20as%20co-host." target="_blank" rel="noopener">+91 88813 06632</a> or email <a href="mailto:hello@redflaghomes.in">hello@redflaghomes.in</a>.</p>
+</section>
+<script>
+document.querySelectorAll('[data-sg-copy]').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var t = b.getAttribute('data-sg-copy'), l = b.querySelector('span');
+    var done = function () { l.textContent = 'Copied'; setTimeout(function () { l.textContent = 'Copy'; }, 1600); };
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, done); else done();
+  });
+});
+</script>
+  </section>
+
+  <!-- failed / not confirmed -->
+  <section id="s-fail" hidden>
+    <span class="badge bad" id="fail-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M6 6l12 12M18 6 6 18"/></svg><span>Payment not completed</span></span>
+    <h1 id="fail-title">Your payment didn’t go through.</h1>
+    <p class="lede" id="fail-text">No money was taken. You can try again, or message us on WhatsApp and we’ll help you finish.</p>
+    <div class="actions">
+      <a class="btn btn--red" id="retry">Try again</a>
+      <a class="btn" id="fail-wa" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm4.5 12.1c-.2-.1-1.5-.7-1.7-.8s-.4-.1-.6.1-.7.8-.8 1-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.3-.4.7-1.4.1-.2 0-.3 0-.5l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2s.2-1.1.2-1.2-.2-.2-.4-.3Z"/></svg>Send us a WhatsApp</a>
+      <a class="btn" href="/bella/#pricing">See plans</a>
+    </div>
+    <p class="fine" id="fail-ref"></p>
+    <p class="fine">Support: <a href="mailto:hello@redflaghomes.in">hello@redflaghomes.in</a></p>
+  </section>
+</main>
+
+<script type="module">
+/* ===== Settings ===== */
+const WHATSAPP = '918881306632';
+const SUPPORT_EMAIL = 'hello@redflaghomes.in';
+const PLAN_NAMES = { solo: 'Solo', growth: 'Growth', pro: 'Pro' };
+const LISTINGS = { solo: '1 listing', growth: 'Up to 3 listings', pro: 'Up to 5 listings' };
+const LINKS = {
+  USD: { monthly: { solo: 'https://buy.stripe.com/3cI6oJfHdgnt6Qn9yZ6EU0b', growth: 'https://buy.stripe.com/aFacN7gLh1szcaH3aB6EU0d', pro: 'https://buy.stripe.com/6oU28t66Ddbh1w38uV6EU0e' },
+         yearly: { solo: 'https://buy.stripe.com/eVq6oJ1Qn5IPfmT4eF6EU0f', growth: 'https://buy.stripe.com/8x2fZj1Qn9Z5fmT7qR6EU0g', pro: 'https://buy.stripe.com/8x27sN3YvfjpeiP5iJ6EU0h' } },
+  INR: { monthly: { solo: 'https://payments.cashfree.com/forms/Bella', growth: 'https://payments.cashfree.com/forms/Bella', pro: 'https://payments.cashfree.com/forms/Bella' },
+         yearly: { solo: '', growth: '', pro: '' } }
+};
+/* ===================== */
+
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const q = new URLSearchParams(location.search);
+let pending = null; try { pending = JSON.parse(localStorage.getItem('bella_pending') || 'null'); } catch (e) {}
+const wa = text => 'https://wa.me/' + WHATSAPP + '?text=' + encodeURIComponent(text);
+const money = (a, c) => (c === 'USD' ? '$' : '₹') + Number(a || 0).toLocaleString(c === 'USD' ? 'en-US' : 'en-IN', { minimumFractionDigits: c === 'USD' ? 2 : 0, maximumFractionDigits: 2 });
+const planLabel = (plan, period) => 'Bella ' + (PLAN_NAMES[plan] || '') + ' · ' + (period === 'yearly' ? 'Yearly' : 'Monthly');
+function retryLink(plan, period, currency, email) {
+  let link = (LINKS[currency] && LINKS[currency][period] && LINKS[currency][period][plan]) || '/bella/#pricing';
+  if (/buy\.stripe\.com/.test(link) && email) link += '?prefilled_email=' + encodeURIComponent(email);
+  return link;
+}
+function show(id) { ['#s-check', '#s-paid', '#s-fail'].forEach(s => { $(s).hidden = s !== id; }); window.scrollTo(0, 0); }
+
+function failed(r, why) {
+  const plan = (r && r.plan) || (pending && pending.plan) || '', period = (r && r.period) || (pending && pending.period) || 'monthly';
+  const currency = (r && r.currency) || (pending && pending.currency) || 'INR', email = (r && r.email) || (pending && pending.email) || '';
+  const ref = r && (r.txnId || r.paymentId);
+  if (why === 'unknown') {
+    $('#fail-badge span').textContent = 'Couldn’t confirm yet';
+    $('#fail-title').textContent = 'We couldn’t confirm your payment.';
+    $('#fail-text').textContent = 'If money was taken, don’t worry: message us on WhatsApp with your email and we’ll sort it out quickly. Otherwise you can try again.';
+  } else if (r && r.reason) {
+    $('#fail-text').textContent = r.reason + '. No money was taken. You can try again, or message us on WhatsApp and we’ll help you finish.';
+  }
+  $('#retry').href = retryLink(plan, period, currency, email);
+  $('#fail-wa').href = wa('Hi Red Flag, my Bella payment' + (plan ? ' for ' + planLabel(plan, period) : '') + ' did not go through.' + (email ? ' My email: ' + email + '.' : '') + (ref ? ' Reference: ' + ref + '.' : '') + ' Please help.');
+  $('#fail-ref').textContent = ref ? 'Reference: ' + ref : '';
+  show('#s-fail');
+}
+
+function paid(r) {
+  try { localStorage.removeItem('bella_pending'); localStorage.setItem('bella_done', r.paymentId || '1'); } catch (e) {}
+  const first = (r.name || (pending && pending.name) || '').trim().split(/\s+/)[0];
+  $('#paid-title').textContent = first ? 'Welcome to Bella, ' + first + '.' : 'Welcome to Bella.';
+  const plan = r.plan || (pending && pending.plan) || '', period = r.period || (pending && pending.period) || '';
+  const item = plan ? planLabel(plan, period) : 'Bella by Red Flag Homes';
+  const date = new Date(r.paidAt || Date.now()).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+  $('#bill').innerHTML = `
+    <div class="bill-head"><div><b>Red Flag Homes Network</b><small>Bella by Red Flag Homes</small><small>${esc(SUPPORT_EMAIL)}</small></div>
+      <div class="r"><b>Invoice</b><small>No. ${esc(r.receiptNo || '')}</small><small>${esc(date)}</small></div></div>
+    <div class="bill-sec"><h2>Billed to</h2><div>${esc(r.name || (pending && pending.name) || '')}</div><div style="color:var(--mute);font-size:.92rem">${esc(r.email || '')}${r.phone ? ' · ' + esc(r.phone) : ''}</div></div>
+    <div class="bill-sec"><h2>Item</h2><div class="item"><div><b>${esc(item)}</b><span>${esc(LISTINGS[plan] || 'AI co-host subscription')}${period ? ' · renews ' + (period === 'yearly' ? 'yearly' : 'monthly') : ''} · cancel anytime</span></div><b>${esc(money(r.amount, r.currency))}</b></div></div>
+    <div class="total"><span>Total paid</span><span>${esc(money(r.amount, r.currency))}</span></div>
+    <div class="bill-sec" style="border-bottom:0"><h2>Payment</h2><dl class="kv">
+      <dt>Transaction ID</dt><dd><span class="txn">${esc(r.txnId || r.paymentId)}<button class="copy" type="button" data-copy="${esc(r.txnId || r.paymentId)}">Copy</button></span></dd>
+      ${r.txnId && r.paymentId && r.txnId !== r.paymentId ? `<dt>Payment ID</dt><dd class="txn">${esc(r.paymentId)}</dd>` : ''}
+      <dt>Paid with</dt><dd>${esc((r.gateway === 'stripe' ? 'Stripe' : 'Razorpay') + (r.method ? ' · ' + r.method : ''))}</dd>
+      <dt>Status</dt><dd style="color:var(--ok);font-weight:700">Paid</dd></dl></div>
+    <p class="fine">This invoice confirms your Bella subscription payment from Red Flag Homes Network. Quote the transaction ID when you contact support at <a href="mailto:hello@redflaghomes.in">hello@redflaghomes.in</a>.</p>`;
+  document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => { navigator.clipboard && navigator.clipboard.writeText(b.dataset.copy).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); }); }));
+  $('#paid-mail').href = 'mailto:' + SUPPORT_EMAIL + '?subject=' + encodeURIComponent('Bella payment ' + (r.txnId || r.paymentId)) + '&body=' + encodeURIComponent('Transaction ID: ' + (r.txnId || r.paymentId) + '\nInvoice: ' + (r.receiptNo || '') + '\nEmail: ' + (r.email || ''));
+  $('#paid-wa').href = wa('Hi Red Flag, I just bought ' + item + '. Transaction ID: ' + (r.txnId || r.paymentId) + '.');
+  if (r.account && r.account.email && !r.account.error) {
+    $('#account').hidden = false;
+    $('#acc-title').textContent = r.account.created ? 'Your Red Flag account is ready' : 'Added to your Red Flag account';
+    $('#acc-text').textContent = 'We ' + (r.account.created ? 'created an account' : 'linked this purchase to your account') + ' for ' + r.account.email + '. Sign in on redflaghomes.in with Google using this email, or set a password.';
+    $('#set-pass').addEventListener('click', () => sendReset(r.account.email));
+  }
+  show('#s-paid');
+}
+
+async function sendReset(email) {
+  const msg = $('#acc-msg'), b = $('#set-pass'); b.disabled = true; msg.textContent = 'Sending…';
+  try {
+    const cfg = await (await fetch('/firebase-applet-config.json')).json();
+    const [{ initializeApp }, { getAuth, sendPasswordResetEmail }] = await Promise.all([import('https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js'), import('https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js')]);
+    const app = initializeApp({ apiKey: cfg.apiKey, authDomain: cfg.authDomain, projectId: cfg.projectId, appId: cfg.appId }, 'bella-thanks');
+    await sendPasswordResetEmail(getAuth(app), email);
+    msg.textContent = 'Done. Check ' + email + ' for a link to set your password.';
+  } catch (e) {
+    b.disabled = false;
+    msg.textContent = 'Could not send the email right now. You can still sign in with Google using ' + email + '.';
+  }
+}
+
+$('#print').addEventListener('click', () => window.print());
+
+// ===== Cashfree 7-day trial renderer (webhook-verified only) =====
+let cfPending = null;
+try { cfPending = JSON.parse(localStorage.getItem('bella_cf_pending') || 'null'); } catch (e) {}
+
+function fmtIst(iso) {
+  if (!iso) return 'After 7 days';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  try {
+    return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) + ' IST';
+  } catch (e) {
+    return d.toISOString();
+  }
+}
+
+function renderCashfreeActive(sub, token) {
+  try { localStorage.removeItem('bella_cf_pending'); } catch (e) {}
+  const cust = sub.customer || {};
+  const planObj = sub.plan || {};
+  const first = String(cust.name || '').trim().split(/\s+/)[0];
+  const isGrace = sub.status === 'PAST_DUE' && sub.grace_active;
+  const isPaidCycle = Boolean(sub.paid_active);
+  const firstChargeStr = fmtIst(sub.next_schedule_date || sub.next_charge_date || sub.trial_end);
+  const monthlyAmt = Number(planObj.amount || 999);
+  const planTitle = planObj.display_name || ('Bella ' + (PLAN_NAMES[planObj.key] || 'Monthly'));
+
+  const badgeEl = $('#paid-badge');
+  const badgeText = $('#paid-badge-text');
+  if (isGrace) {
+    badgeEl.className = 'badge wait';
+    badgeText.textContent = '3-Day Grace Period Active';
+  } else if (isPaidCycle) {
+    badgeEl.className = 'badge ok';
+    badgeText.textContent = 'Subscription Active';
+  } else {
+    badgeEl.className = 'badge ok';
+    badgeText.textContent = '7-Day Free Trial Active';
+  }
+
+  $('#paid-title').textContent = first ? 'Welcome to Bella, ' + first + '.' : 'Welcome to Bella.';
+  $('#paid-lede').textContent = isPaidCycle
+    ? 'Your recurring monthly subscription is active. Follow the 60-second setup guide below.'
+    : 'Your 7-day free trial is confirmed. Today’s ₹1 authorisation is refundable, and your first monthly charge is scheduled for ' + firstChargeStr + '.';
+
+  const graceBanner = $('#cf-grace-banner');
+  if (isGrace) {
+    graceBanner.hidden = false;
+    graceBanner.innerHTML = '<b>Payment retry needed:</b> Your latest charge did not go through (' + esc(sub.last_failure_reason || 'Bank declined') + '). Bella remains active during your 3-day grace period until <b>' + esc(fmtIst(sub.grace_period_end)) + '</b>.';
+  } else {
+    graceBanner.hidden = true;
+  }
+
+  $('#bill').innerHTML = `
+    <div class="bill-head">
+      <div><b>Red Flag Homes Network</b><small>Bella by Red Flag Homes</small><small>${esc(SUPPORT_EMAIL)}</small></div>
+      <div class="r"><b>${isPaidCycle ? 'Subscription Receipt' : '7-Day Trial Confirmation'}</b><small>${esc(planTitle)} · Monthly</small><small>Cashfree Subscriptions</small></div>
+    </div>
+    <div class="bill-sec">
+      <h2>Subscriber</h2>
+      <div>${esc(cust.name || '')}</div>
+      <div style="color:var(--mute);font-size:.92rem">${esc(cust.email || '')}${cust.phone ? ' · ' + esc(cust.phone) : ''}</div>
+    </div>
+    <div class="bill-sec">
+      <h2>Plan &amp; Trial Terms</h2>
+      <div class="item">
+        <div>
+          <b>${esc(planTitle)} · 7-Day Free Trial</b>
+          <span>${esc(planObj.listings_label || LISTINGS[planObj.key] || 'AI co-host subscription')} · Cancel anytime before ${esc(firstChargeStr)}</span>
+        </div>
+        <b>${esc(money(monthlyAmt, 'INR'))}/mo</b>
+      </div>
+    </div>
+    <div class="total">
+      <span>${isPaidCycle ? 'Monthly plan' : 'Charged today'}</span>
+      <span>${isPaidCycle ? esc(money(monthlyAmt, 'INR')) : '₹1 <small style="font-size:.75rem;color:var(--mute);font-weight:400;">(refundable auth)</small>'}</span>
+    </div>
+    <div class="bill-sec" style="border-bottom:0">
+      <h2>Schedule &amp; Reference</h2>
+      <dl class="kv">
+        <dt>First charge date</dt><dd style="font-weight:700;color:var(--ok)">${esc(firstChargeStr)}</dd>
+        <dt>Subscription ID</dt><dd><span class="txn">${esc(sub.subscription_id)}<button class="copy" type="button" data-copy="${esc(sub.subscription_id)}">Copy</button></span></dd>
+        ${sub.cf_subscription_id ? `<dt>Cashfree Ref</dt><dd class="txn">${esc(sub.cf_subscription_id)}</dd>` : ''}
+        <dt>Status</dt><dd style="color:${isGrace ? 'var(--gold)' : 'var(--ok)'};font-weight:700">${esc(sub.status)}</dd>
+      </dl>
+    </div>
+    <p class="fine">Authorisation today: ₹1 (refundable). Regular charge of ${esc(money(monthlyAmt, 'INR'))}/month starts after your 7-day trial on ${esc(firstChargeStr)}. Cancel anytime with one click below.</p>`;
+
+  document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => {
+    navigator.clipboard && navigator.clipboard.writeText(b.dataset.copy).then(() => {
+      b.textContent = 'Copied';
+      setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+    });
+  }));
+
+  $('#paid-mail').href = 'mailto:' + SUPPORT_EMAIL + '?subject=' + encodeURIComponent('Bella subscription ' + sub.subscription_id) + '&body=' + encodeURIComponent('Subscription ID: ' + sub.subscription_id + '\nEmail: ' + (cust.email || ''));
+  $('#paid-wa').href = wa('Hi Red Flag, I started my Bella 7-day trial (' + planTitle + '). Subscription ID: ' + sub.subscription_id + '.');
+
+  const cancelBtn = $('#cf-cancel-btn');
+  const cancelMsg = $('#cf-cancel-msg');
+  if (sub.can_cancel) {
+    cancelBtn.hidden = false;
+    let confirming = false;
+    cancelBtn.onclick = async () => {
+      if (!confirming) {
+        confirming = true;
+        cancelBtn.textContent = 'Confirm cancellation?';
+        cancelMsg.hidden = false;
+        cancelMsg.textContent = 'Click again within 5 seconds to cancel your subscription immediately. No future charges will be made.';
+        setTimeout(() => {
+          if (confirming && !cancelBtn.disabled) {
+            confirming = false;
+            cancelBtn.textContent = 'Cancel subscription';
+          }
+        }, 5000);
+        return;
+      }
+      cancelBtn.disabled = true;
+      cancelBtn.textContent = 'Cancelling…';
+      cancelMsg.hidden = false;
+      cancelMsg.textContent = 'Sending cancellation request…';
+      try {
+        const res = await fetch('/api/bella/subscriptions/' + encodeURIComponent(sub.subscription_id) + '/cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token, email: cust.email || '' })
+        });
+        const j = await res.json();
+        if (res.ok && j.ok) {
+          cancelBtn.hidden = true;
+          $('#fail-badge span').textContent = 'Subscription cancelled';
+          $('#fail-title').textContent = 'Your Bella subscription has been cancelled.';
+          $('#fail-text').textContent = 'You will not be charged on ' + firstChargeStr + '. You can restart a plan anytime.';
+          $('#retry').href = '/bella/#pricing';
+          $('#retry').textContent = 'View plans';
+          $('#fail-wa').href = wa('Hi Red Flag, I just cancelled Bella subscription ' + sub.subscription_id + '.');
+          $('#fail-ref').textContent = 'Subscription ID: ' + sub.subscription_id;
+          show('#s-fail');
+        } else {
+          cancelBtn.disabled = false;
+          confirming = false;
+          cancelBtn.textContent = 'Cancel subscription';
+          cancelMsg.textContent = j.error || 'Could not cancel right now. Please message support.';
+        }
+      } catch (err) {
+        cancelBtn.disabled = false;
+        confirming = false;
+        cancelBtn.textContent = 'Cancel subscription';
+        cancelMsg.textContent = 'Network error while cancelling. Please try again.';
+      }
+    };
+  } else {
+    cancelBtn.hidden = true;
+  }
+
+  show('#s-paid');
+}
+
+function renderCashfreeTerminalFailure(sub) {
+  const planKey = sub?.plan?.key || '';
+  const st = String(sub?.status || 'FAILED').toUpperCase();
+  if (st === 'CANCELLED') {
+    $('#fail-badge span').textContent = 'Subscription cancelled';
+    $('#fail-title').textContent = 'Your Bella subscription is cancelled.';
+    $('#fail-text').textContent = 'No future charges will be made. You can restart a 7-day trial anytime.';
+  } else if (st === 'SUSPENDED') {
+    $('#fail-badge span').textContent = 'Subscription paused';
+    $('#fail-title').textContent = 'Your grace period has ended.';
+    $('#fail-text').textContent = 'The recurring payment failed and the 3-day grace period expired. Restart your plan to reactivate Bella.';
+  } else {
+    $('#fail-badge span').textContent = 'Mandate not completed';
+    $('#fail-title').textContent = 'Your trial mandate was not authorised.';
+    $('#fail-text').textContent = (sub?.last_failure_reason ? sub.last_failure_reason + '. ' : '') + 'No subscription fee was charged. You can try again below.';
+  }
+  $('#retry').href = '/bella/#pricing';
+  $('#fail-wa').href = wa('Hi Red Flag, I need help with my Bella trial subscription (' + (sub?.subscription_id || '') + ').');
+  $('#fail-ref').textContent = sub?.subscription_id ? 'Subscription ID: ' + sub.subscription_id + (planKey ? ' · Plan: ' + planKey : '') : '';
+  show('#s-fail');
+}
+
+// ===== Confirm the payment / subscription with the server =====
+const gw = q.get('gw') || (q.get('session_id') ? 'stripe' : ((q.get('razorpay_payment_id') || q.get('razorpay_payment_link_id')) ? 'razorpay' : ((q.get('subscription_id') || (cfPending && cfPending.subscription_id)) ? 'cashfree' : '')));
+
+if (gw === 'cashfree') {
+  const subId = q.get('subscription_id') || (cfPending && cfPending.subscription_id) || '';
+  const subToken = q.get('token') || (cfPending && cfPending.manage_token) || '';
+  if (!subId || !subToken) {
+    failed(null, 'unknown');
+  } else {
+    let cfTries = 0;
+    const pollCashfree = async () => {
+      cfTries++;
+      try {
+        const res = await fetch('/api/bella/subscriptions/' + encodeURIComponent(subId) + '/status?token=' + encodeURIComponent(subToken), { cache: 'no-store' });
+        const sub = await res.json();
+        if (!res.ok || !sub.ok) {
+          if (cfTries < 4) return setTimeout(pollCashfree, 3000);
+          return renderCashfreeTerminalFailure(sub);
+        }
+        // STRICT RULE: Only activate trial view once server confirms webhook-activated ACTIVE / trial_active (or active grace PAST_DUE)
+        if ((sub.status === 'ACTIVE' && (sub.trial_active || sub.paid_active)) || (sub.status === 'PAST_DUE' && sub.grace_active)) {
+          return renderCashfreeActive(sub, subToken);
+        }
+        if (['CANCELLED', 'SUSPENDED', 'EXPIRED', 'LINK_EXPIRED', 'AUTH_FAILED'].includes(sub.status)) {
+          return renderCashfreeTerminalFailure(sub);
+        }
+        // Still waiting for Cashfree SUBSCRIPTION_STATUS_CHANGED=ACTIVE webhook
+        const scheduleNote = sub.next_schedule_date ? ' Scheduled first charge: ' + fmtIst(sub.next_schedule_date) + '.' : '';
+        if (cfTries < 12) {
+          $('#check-msg').textContent = 'Waiting for your bank / UPI mandate confirmation from Cashfree webhook…' + scheduleNote;
+          return setTimeout(pollCashfree, 4000);
+        }
+        $('#fail-badge span').textContent = 'Awaiting webhook confirmation';
+        $('#fail-title').textContent = 'Your bank is still confirming the ₹1 mandate.';
+        $('#fail-text').textContent = 'Your 7-day trial will activate automatically the moment Cashfree confirms your mandate via webhook, and we will email your welcome & setup guide.' + scheduleNote;
+        $('#retry').href = '/bella/thank-you?gw=cashfree&subscription_id=' + encodeURIComponent(subId) + '&token=' + encodeURIComponent(subToken);
+        $('#retry').textContent = 'Refresh status';
+        $('#fail-wa').href = wa('Hi Red Flag, my Bella trial mandate (' + subId + ') is still pending confirmation.');
+        $('#fail-ref').textContent = 'Subscription ID: ' + subId;
+        show('#s-fail');
+      } catch (e) {
+        if (cfTries < 4) return setTimeout(pollCashfree, 3000);
+        failed(null, 'unknown');
+      }
+    };
+    pollCashfree();
+  }
+} else {
+  const params = new URLSearchParams({ gw });
+  ['session_id', 'razorpay_payment_id', 'razorpay_payment_link_id'].forEach(k => { if (q.get(k)) params.set(k, q.get(k)); });
+  if (q.get('razorpay_payment_link_status') === 'failed' || q.get('status') === 'failed') { failed(null); }
+  else if (!gw) { failed(null, 'unknown'); }
+  else {
+    if (gw === 'razorpay' && !q.get('razorpay_payment_id') && pending && pending.email) params.set('email', pending.email);
+    let tries = 0;
+    const check = async () => {
+      tries++;
+      try {
+        const res = await fetch('/api/bella/receipt?' + params.toString(), { cache: 'no-store' });
+        const r = await res.json();
+        if (r.ok && r.status === 'paid') return paid(r);
+        if (r.ok && r.status === 'failed') return failed(r);
+        if (tries < 8) { $('#check-msg').textContent = 'Your bank is still confirming the payment. This can take up to a minute…'; return setTimeout(check, 5000); }
+        failed(r.ok ? r : null, 'unknown');
+      } catch (e) {
+        if (tries < 3) return setTimeout(check, 3000);
+        failed(null, 'unknown');
+      }
+    };
+    check();
+  }
+}
+</script>
+</body>
+</html>

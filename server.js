@@ -11,6 +11,9 @@ const { getFirestore } = require('firebase-admin/firestore');
 const { GoogleGenAI, Type } = require('@google/genai');
 
 const firebaseConfig = require('./firebase-applet-config.json');
+const cashfreeService = require('./services/cashfreeService');
+const { SubscriptionStore, generateManageToken, verifyManageToken } = require('./services/subscriptionStore');
+const { SubscriptionEmailNotifier } = require('./services/subscriptionEmailNotifier');
 
 // Initialize Firebase Admin for ID token verification and Firestore
 const adminApp = !getApps().length
@@ -20,6 +23,9 @@ const adminApp = !getApps().length
   : getApps()[0];
 const adminAuth = getAuth(adminApp);
 const db = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
+
+const subscriptionStore = new SubscriptionStore({ db, getSqlPool: () => getSqlPool() });
+const subscriptionEmailNotifier = new SubscriptionEmailNotifier({ store: subscriptionStore, generateManageToken });
 
 // One-time admin setup: turns on email/password sign-in and creates (or updates) the admin login.
 // It only runs when the ADMIN_PASSWORD secret is set. Remove that secret after the admin can log in.
@@ -417,6 +423,366 @@ app.post('/api/webhooks/stripe', express.raw({ type: 'application/json' }), asyn
   }
 
   return res.status(200).json({ received: true });
+});
+
+// Helper to link or create the host's Red Flag account on subscription webhook activation
+async function linkCashfreeSubscriptionUser(sub) {
+  const email = String(sub?.customer?.email || sub?.customer_email || '').trim().toLowerCase();
+  if (!email) return null;
+  try {
+    let user;
+    let created = false;
+    try {
+      user = await adminAuth.getUserByEmail(email);
+    } catch (e) {
+      if (e && e.code === 'auth/user-not-found') {
+        user = await adminAuth.createUser({
+          email,
+          displayName: sub?.customer?.name || undefined
+        });
+        created = true;
+      } else {
+        throw e;
+      }
+    }
+    const nowIso = new Date().toISOString();
+    const profile = {
+      uid: user.uid,
+      email,
+      displayName: user.displayName || sub?.customer?.name || email.split('@')[0],
+      bellaCustomer: true,
+      bellaTrialActive: Boolean(sub.trial_active),
+      bellaAccessActive: Boolean(sub.access_active),
+      bellaSubscriptionId: sub.subscription_id,
+      bellaPlan: sub.plan?.key || '',
+      bellaPeriod: 'monthly',
+      bellaSince: nowIso
+    };
+    if (created) {
+      profile.createdAt = nowIso;
+      profile.source = 'bella-cashfree-trial';
+      profile.photoURL = '';
+    }
+    await db.collection('users').doc(user.uid).set(profile, { merge: true });
+    return { uid: user.uid, email, created };
+  } catch (err) {
+    console.warn('[cashfree-webhook] link user warning:', err.message);
+    return null;
+  }
+}
+
+// POST /api/webhooks/cashfree (must be registered before express.json() using express.raw())
+app.post('/api/webhooks/cashfree', express.raw({ type: 'application/json' }), async (req, res) => {
+  const signature = req.headers['x-webhook-signature'];
+  const timestamp = req.headers['x-webhook-timestamp'];
+  const rawBody = req.body;
+
+  if (!rawBody || !Buffer.isBuffer(rawBody)) {
+    return res.status(400).json({ error: 'Invalid webhook body' });
+  }
+
+  const sigCheck = cashfreeService.verifyCashfreeWebhookSignature(rawBody, signature, timestamp);
+  if (!sigCheck.valid) {
+    console.warn('[cashfree-webhook] Signature rejected:', sigCheck.reason);
+    return res.status(400).json({ error: sigCheck.reason || 'Invalid webhook signature' });
+  }
+
+  let event;
+  try {
+    event = JSON.parse(rawBody.toString('utf8'));
+  } catch (_) {
+    return res.status(400).json({ error: 'Invalid webhook JSON' });
+  }
+
+  const eventType = String(event?.type || '').toUpperCase();
+  const data = event?.data || {};
+  const subDetails = data.subscription_details || data.subscription || {};
+  const custDetails = data.customer_details || {};
+  const planDetails = data.plan_details || {};
+  const paymentDetails = data.payment_details || {};
+  const authDetails = data.authorization_details || {};
+
+  const subscriptionId = String(
+    subDetails.subscription_id || data.subscription_id || ''
+  ).trim();
+  if (!subscriptionId) {
+    return res.status(200).json({ received: true, ignored: 'missing subscription_id' });
+  }
+
+  const paymentId = String(
+    paymentDetails.cf_payment_id || paymentDetails.payment_id || ''
+  ).trim();
+  const subStatusRaw = String(subDetails.subscription_status || '').trim().toUpperCase();
+  const eventTime = String(event?.event_time || timestamp || '');
+  const rawKey = ['cf', eventType, subscriptionId, paymentId || subStatusRaw || eventTime]
+    .filter(Boolean)
+    .join('_')
+    .replace(/[^A-Za-z0-9_.-]/g, '_');
+
+  const claim = await subscriptionStore.claimWebhookEvent(rawKey, {
+    type: eventType,
+    subscription_id: subscriptionId,
+    payment_id: paymentId || null,
+    subscription_status: subStatusRaw || null,
+    event_time: eventTime
+  });
+
+  if (!claim.claimed) {
+    return res.status(200).json({ received: true, duplicate: true, event_key: rawKey });
+  }
+
+  const nowIso = new Date().toISOString();
+  const existing = await subscriptionStore.getSubscription(subscriptionId);
+
+  const planMatch = Object.values(cashfreeService.BELLA_PLANS).find(
+    (p) => p.plan_id === planDetails.plan_id || Number(p.amount) === Number(planDetails.plan_amount)
+  ) || (existing?.plan?.key ? cashfreeService.BELLA_PLANS[existing.plan.key] : null);
+
+  const mergedPlan = {
+    key: existing?.plan?.key || planMatch?.key || 'solo',
+    id: planDetails.plan_id || existing?.plan?.id || planMatch?.plan_id || 'bella_solo_monthly',
+    name: planDetails.plan_name || existing?.plan?.name || planMatch?.plan_name || 'Bella Monthly',
+    amount: Number(planDetails.plan_amount || existing?.plan?.amount || planMatch?.amount || 999),
+    currency: String(planDetails.plan_currency || existing?.plan?.currency || 'INR').toUpperCase()
+  };
+
+  const mergedCustomer = {
+    name: custDetails.customer_name || existing?.customer?.name || '',
+    email: String(custDetails.customer_email || existing?.customer?.email || '').trim().toLowerCase(),
+    phone: custDetails.customer_phone || existing?.customer?.phone || ''
+  };
+
+  const nextScheduleDate =
+    subDetails.next_schedule_date ||
+    subDetails.subscription_first_charge_time ||
+    existing?.next_schedule_date ||
+    existing?.next_charge_date ||
+    null;
+
+  try {
+    if (eventType === 'SUBSCRIPTION_STATUS_CHANGED') {
+      const cfSubscriptionId = String(subDetails.cf_subscription_id || existing?.cf_subscription_id || '');
+      const patch = {
+        cf_subscription_id: cfSubscriptionId,
+        plan: mergedPlan,
+        customer: mergedCustomer,
+        next_schedule_date: nextScheduleDate,
+        next_charge_date: nextScheduleDate,
+        authorization_status: authDetails.authorization_status || existing?.authorization_status || '',
+        last_webhook_event: eventType,
+        last_webhook_at: nowIso
+      };
+
+      if (subStatusRaw === 'ACTIVE') {
+        // STRICT RULE: Activate trial ONLY when Cashfree webhook confirms ACTIVE status
+        patch.status = 'ACTIVE';
+        patch.trial_active = true;
+        patch.access_active = true;
+        patch.grace_active = false;
+        patch.grace_period_end = null;
+        patch.trial_activated_at = existing?.trial_activated_at || nowIso;
+        patch.trial_end = existing?.trial_end || nextScheduleDate || new Date(Date.now() + 7 * 86400000).toISOString();
+
+        const updated = await subscriptionStore.upsertSubscription(subscriptionId, patch);
+        const linked = await linkCashfreeSubscriptionUser(updated);
+        if (linked && linked.uid && updated.account_uid !== linked.uid) {
+          await subscriptionStore.upsertSubscription(subscriptionId, { account_uid: linked.uid });
+        }
+
+        // Mirror to bellaPayments for unified admin visibility
+        try {
+          await db.collection('bellaPayments').doc(`cf_${subscriptionId}`).set({
+            gateway: 'cashfree',
+            status: 'trial_active',
+            amount: 1,
+            currency: 'INR',
+            email: mergedCustomer.email,
+            phone: mergedCustomer.phone,
+            name: mergedCustomer.name,
+            plan: mergedPlan.key,
+            period: 'monthly',
+            reason: '',
+            paymentId: subscriptionId,
+            cfSubscriptionId,
+            nextChargeDate: updated.next_schedule_date,
+            trialEnd: updated.trial_end,
+            event: eventType,
+            createdAt: updated.created_at || nowIso,
+            receivedAt: nowIso
+          }, { merge: true });
+        } catch (err) {
+          console.warn('[cashfree-webhook] bellaPayments mirror warning:', err.message);
+        }
+
+        subscriptionEmailNotifier.sendTrialActivatedEmail(updated).catch(() => {});
+      } else if (['CANCELLED', 'CUSTOMER_CANCELLED', 'EXPIRED', 'LINK_EXPIRED', 'COMPLETED'].includes(subStatusRaw)) {
+        patch.status = subStatusRaw === 'CUSTOMER_CANCELLED' ? 'CANCELLED' : subStatusRaw;
+        patch.trial_active = false;
+        patch.access_active = false;
+        patch.grace_active = false;
+        patch.cancelled_at = existing?.cancelled_at || nowIso;
+
+        const updated = await subscriptionStore.upsertSubscription(subscriptionId, patch);
+        await linkCashfreeSubscriptionUser(updated);
+
+        try {
+          await db.collection('bellaPayments').doc(`cf_${subscriptionId}`).set({
+            gateway: 'cashfree',
+            status: 'cancelled',
+            event: eventType,
+            receivedAt: nowIso
+          }, { merge: true });
+        } catch (_) {}
+
+        if (subStatusRaw === 'CANCELLED' || subStatusRaw === 'CUSTOMER_CANCELLED') {
+          subscriptionEmailNotifier.sendSubscriptionCancelledEmail(updated).catch(() => {});
+        }
+      } else {
+        // INITIALIZED, BANK_APPROVAL_PENDING, ON_HOLD, PAUSED -> NEVER activate trial here
+        patch.status = subStatusRaw || existing?.status || 'INITIALIZED';
+        if (subStatusRaw === 'ON_HOLD' || subStatusRaw === 'PAUSED') {
+          patch.trial_active = false;
+          patch.access_active = false;
+        }
+        await subscriptionStore.upsertSubscription(subscriptionId, patch);
+      }
+    } else if (eventType === 'SUBSCRIPTION_PAYMENT_SUCCESS') {
+      const paymentAmount = Number(paymentDetails.payment_amount || 0);
+      const isAuthPenny = paymentAmount <= 1;
+
+      if (isAuthPenny) {
+        // ₹1 mandate authorization confirmed; keep trial_active governed by SUBSCRIPTION_STATUS_CHANGED=ACTIVE
+        await subscriptionStore.upsertSubscription(subscriptionId, {
+          plan: mergedPlan,
+          customer: mergedCustomer,
+          authorization_status: 'AUTHORIZED',
+          authorization_payment_id: paymentId,
+          next_schedule_date: nextScheduleDate,
+          next_charge_date: nextScheduleDate,
+          last_webhook_event: eventType,
+          last_webhook_at: nowIso
+        });
+      } else {
+        // Day 7+ recurring subscription charge succeeded
+        const updated = await subscriptionStore.upsertSubscription(subscriptionId, {
+          status: 'ACTIVE',
+          plan: mergedPlan,
+          customer: mergedCustomer,
+          paid_active: true,
+          trial_active: false,
+          access_active: true,
+          grace_active: false,
+          grace_period_end: null,
+          payment_failure_count: 0,
+          last_failure_reason: '',
+          last_payment_id: paymentId,
+          last_payment_amount: paymentAmount,
+          last_payment_at: paymentDetails.payment_time || nowIso,
+          next_schedule_date: nextScheduleDate,
+          next_charge_date: nextScheduleDate,
+          last_webhook_event: eventType,
+          last_webhook_at: nowIso
+        });
+
+        await linkCashfreeSubscriptionUser(updated);
+
+        try {
+          await db.collection('bellaPayments').doc(`cf_pay_${paymentId || Date.now()}`).set({
+            gateway: 'cashfree',
+            status: 'paid',
+            amount: paymentAmount,
+            currency: String(paymentDetails.payment_currency || 'INR').toUpperCase(),
+            email: mergedCustomer.email,
+            phone: mergedCustomer.phone,
+            name: mergedCustomer.name,
+            plan: mergedPlan.key,
+            period: 'monthly',
+            reason: '',
+            paymentId: paymentId || subscriptionId,
+            subscriptionId,
+            nextChargeDate: updated.next_schedule_date,
+            event: eventType,
+            createdAt: paymentDetails.payment_time || nowIso,
+            receivedAt: nowIso
+          }, { merge: true });
+        } catch (_) {}
+
+        subscriptionEmailNotifier.sendDay7ChargeReceiptEmail(updated, paymentDetails).catch(() => {});
+      }
+    } else if (eventType === 'SUBSCRIPTION_PAYMENT_FAILED') {
+      const paymentAmount = Number(paymentDetails.payment_amount || 0);
+      const failureReason = paymentDetails.payment_message || paymentDetails.failure_reason || 'Payment declined by bank or UPI mandate';
+
+      if (paymentAmount <= 1 && !existing?.trial_activated_at) {
+        // Initial ₹1 mandate authorization failed — do NOT start trial
+        await subscriptionStore.upsertSubscription(subscriptionId, {
+          status: 'AUTH_FAILED',
+          plan: mergedPlan,
+          customer: mergedCustomer,
+          trial_active: false,
+          access_active: false,
+          authorization_status: 'FAILED',
+          last_failure_reason: failureReason,
+          last_webhook_event: eventType,
+          last_webhook_at: nowIso
+        });
+      } else {
+        // Recurring charge failed -> grant 3-day grace period before suspending access
+        const graceDays = Number(process.env.CASHFREE_GRACE_DAYS || 3);
+        const graceEnd = new Date(Date.now() + graceDays * 24 * 60 * 60 * 1000).toISOString();
+        const nextFailureCount = Number(existing?.payment_failure_count || 0) + 1;
+
+        const updated = await subscriptionStore.upsertSubscription(subscriptionId, {
+          status: 'PAST_DUE',
+          plan: mergedPlan,
+          customer: mergedCustomer,
+          access_active: true,
+          grace_active: true,
+          grace_period_end: existing?.grace_period_end || graceEnd,
+          payment_failure_count: nextFailureCount,
+          last_failure_reason: failureReason,
+          last_failed_payment_id: paymentId,
+          last_failed_at: nowIso,
+          next_schedule_date: nextScheduleDate,
+          next_charge_date: nextScheduleDate,
+          last_webhook_event: eventType,
+          last_webhook_at: nowIso
+        });
+
+        try {
+          await db.collection('bellaPayments').doc(`cf_fail_${paymentId || Date.now()}`).set({
+            gateway: 'cashfree',
+            status: 'failed',
+            amount: paymentAmount || mergedPlan.amount,
+            currency: 'INR',
+            email: mergedCustomer.email,
+            phone: mergedCustomer.phone,
+            name: mergedCustomer.name,
+            plan: mergedPlan.key,
+            period: 'monthly',
+            reason: `${failureReason} (3-day grace period until ${updated.grace_period_end})`,
+            paymentId: paymentId || subscriptionId,
+            subscriptionId,
+            event: eventType,
+            createdAt: nowIso,
+            receivedAt: nowIso
+          }, { merge: true });
+        } catch (_) {}
+
+        subscriptionEmailNotifier.sendPaymentFailedGraceEmail(updated, paymentDetails).catch(() => {});
+      }
+    }
+
+    await subscriptionStore.completeWebhookEvent(rawKey, 'processed', {
+      subscription_id: subscriptionId,
+      subscription_status: subStatusRaw || null
+    });
+    return res.status(200).json({ received: true, event_key: rawKey });
+  } catch (err) {
+    console.error('[cashfree-webhook] processing error:', err);
+    await subscriptionStore.completeWebhookEvent(rawKey, 'error', { error: err.message });
+    return res.status(500).json({ error: 'Webhook processing error' });
+  }
 });
 
 app.use(express.json());
@@ -2597,6 +2963,396 @@ app.get('/api/bella/receipt', async (req, res) => {
     return res.status(502).json({ ok: false, error: 'Could not confirm the payment right now.' });
   }
 });
+
+// ===== Cashfree Subscriptions API (Bella 7-Day Free Trial) =====
+
+function resolvePublicBaseUrl(req) {
+  if (process.env.CASHFREE_RETURN_BASE_URL) {
+    return String(process.env.CASHFREE_RETURN_BASE_URL).replace(/\/+$/, '');
+  }
+  const protoHeader = req.headers['x-forwarded-proto'];
+  const proto = protoHeader ? String(protoHeader).split(',')[0].trim() : req.protocol || 'https';
+  const host = req.get('host');
+  if (host) return `${proto}://${host}`;
+  return (process.env.APP_BASE_URL || 'https://redflaghomes.in').replace(/\/+$/, '');
+}
+
+// POST /api/bella/subscriptions/create
+// Creates a Cashfree subscription with 7-day trial (first charge = now + 7 days, ₹1 refundable auth)
+app.post('/api/bella/subscriptions/create', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (rfBellaLimited(req.ip)) {
+    return res.status(429).json({ ok: false, error: 'Too many requests. Please wait a few minutes and try again.' });
+  }
+
+  try {
+    const body = req.body || {};
+    const planKey = String(body.plan || '').trim().toLowerCase();
+    const name = String(body.name || '').trim();
+    const email = String(body.email || '').trim().toLowerCase();
+    const phone = String(body.phone || '').trim();
+    const city = String(body.city || '').trim();
+    const listings = String(body.listings || '').trim();
+
+    if (!cashfreeService.BELLA_PLANS[planKey]) {
+      return res.status(400).json({ ok: false, error: 'Please select a valid Bella monthly plan (Solo, Growth, or Pro).' });
+    }
+    if (name.length < 2) {
+      return res.status(400).json({ ok: false, error: 'Please enter your full name.' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      return res.status(400).json({ ok: false, error: 'Please enter a valid email address.' });
+    }
+    const cleanDigits = phone.replace(/\D/g, '');
+    if (cleanDigits.length < 10) {
+      return res.status(400).json({ ok: false, error: 'Please enter a valid 10-digit mobile number.' });
+    }
+
+    if (!cashfreeService.isCashfreeConfigured()) {
+      return res.status(503).json({
+        ok: false,
+        code: 'CASHFREE_NOT_CONFIGURED',
+        error: 'Cashfree Subscriptions credentials (CASHFREE_APP_ID / CASHFREE_SECRET_KEY) are not configured on the server.'
+      });
+    }
+
+    const randSuffix = crypto.randomBytes(3).toString('hex');
+    const subscriptionId = `sub_bella_${planKey}_${Date.now()}_${randSuffix}`;
+    const manageToken = generateManageToken(subscriptionId);
+    const origin = resolvePublicBaseUrl(req);
+    const returnUrl = `${origin}/bella/thank-you?gw=cashfree&subscription_id=${encodeURIComponent(subscriptionId)}&token=${encodeURIComponent(manageToken)}`;
+
+    const cfRes = await cashfreeService.createCashfreeSubscription({
+      subscriptionId,
+      planKey,
+      customerName: name,
+      customerEmail: email,
+      customerPhone: phone,
+      returnUrl,
+      city,
+      listings
+    });
+
+    const nowIso = new Date().toISOString();
+    const planObj = {
+      key: cfRes.plan.key,
+      id: cfRes.plan.plan_id,
+      name: cfRes.plan.plan_name,
+      display_name: cfRes.plan.display_name,
+      amount: cfRes.plan.amount,
+      currency: cfRes.plan.currency,
+      listings_label: cfRes.plan.listings_label
+    };
+
+    const stored = await subscriptionStore.upsertSubscription(subscriptionId, {
+      cf_subscription_id: cfRes.cf_subscription_id,
+      plan: planObj,
+      customer: {
+        name,
+        email,
+        phone: cashfreeService.normalizeCashfreePhone(phone)
+      },
+      city,
+      listings,
+      status: cfRes.subscription_status || 'INITIALIZED',
+      trial_active: false,
+      paid_active: false,
+      access_active: false,
+      grace_active: false,
+      trial_end: cfRes.trial_end_iso,
+      next_schedule_date: cfRes.next_schedule_date,
+      next_charge_date: cfRes.next_schedule_date,
+      authorization_amount: 1,
+      authorization_refund: true,
+      environment: cashfreeService.getCashfreeMode(),
+      created_at: nowIso
+    });
+
+    // Save checkout lead in leads collection for sales follow-up if abandoned
+    try {
+      await db.collection('leads').add({
+        formType: 'bella-trial-checkout',
+        name,
+        email,
+        phone: stored.customer.phone,
+        city,
+        listings,
+        plan: cfRes.plan.display_name,
+        period: 'monthly',
+        currency: 'INR',
+        price: cfRes.plan.amount,
+        subscription_id: subscriptionId,
+        next_schedule_date: cfRes.next_schedule_date,
+        status: 'New',
+        createdAt: nowIso
+      });
+    } catch (_) {}
+
+    return res.json({
+      ok: true,
+      subscription_id: subscriptionId,
+      cf_subscription_id: cfRes.cf_subscription_id,
+      subscription_session_id: cfRes.subscription_session_id,
+      cashfree_mode: cashfreeService.getCashfreeMode(),
+      status: stored.status,
+      trial_active: false,
+      next_schedule_date: stored.next_schedule_date,
+      next_charge_date: stored.next_charge_date,
+      trial_end: stored.trial_end,
+      manage_token: manageToken,
+      return_url: returnUrl,
+      plan: planObj
+    });
+  } catch (err) {
+    console.error('[cashfree-create]', err.message);
+    return res.status(err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? 400 : 502).json({
+      ok: false,
+      error: err.message || 'Could not initialize your 7-day free trial right now.'
+    });
+  }
+});
+
+// GET /api/bella/subscriptions/:subscriptionId/status
+// Returns subscription state ONLY from verified store (never activates trial from frontend polling!)
+app.get('/api/bella/subscriptions/:subscriptionId/status', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const subscriptionId = String(req.params.subscriptionId || '').trim();
+  const token = String(req.query.token || '').trim();
+
+  if (!subscriptionId) {
+    return res.status(400).json({ ok: false, error: 'Missing subscription_id' });
+  }
+
+  let authorized = verifyManageToken(subscriptionId, token);
+  if (!authorized && req.headers.authorization?.startsWith('Bearer ')) {
+    try {
+      await new Promise((resolve, reject) => verifyAdminToken(req, { status: () => ({ json: () => reject(new Error('forbidden')) }) }, resolve));
+      authorized = true;
+    } catch (_) {}
+  }
+  if (!authorized) {
+    return res.status(403).json({ ok: false, error: 'Invalid or missing subscription access token.' });
+  }
+
+  try {
+    let sub = await subscriptionStore.getSubscription(subscriptionId);
+    if (!sub) {
+      return res.status(404).json({ ok: false, error: 'Subscription not found.' });
+    }
+
+    // Refresh display metadata (next_schedule_date) from Cashfree GET if not terminal,
+    // WITHOUT activating trial_active (only webhook SUBSCRIPTION_STATUS_CHANGED=ACTIVE activates trial!).
+    let remoteStatus = null;
+    if (cashfreeService.isCashfreeConfigured() && ['INITIALIZED', 'BANK_APPROVAL_PENDING'].includes(sub.status)) {
+      try {
+        const cfSub = await cashfreeService.getCashfreeSubscription(subscriptionId);
+        remoteStatus = cfSub.subscription_status || null;
+        if (cfSub.next_schedule_date && cfSub.next_schedule_date !== sub.next_schedule_date) {
+          sub = await subscriptionStore.upsertSubscription(subscriptionId, {
+            next_schedule_date: cfSub.next_schedule_date,
+            next_charge_date: cfSub.next_schedule_date
+          });
+        }
+      } catch (_) {}
+    }
+
+    return res.json({
+      ok: true,
+      subscription_id: sub.subscription_id,
+      cf_subscription_id: sub.cf_subscription_id || '',
+      status: sub.status,
+      remote_status_hint: remoteStatus,
+      trial_active: Boolean(sub.trial_active),
+      paid_active: Boolean(sub.paid_active),
+      access_active: Boolean(sub.access_active),
+      grace_active: Boolean(sub.grace_active),
+      grace_period_end: sub.grace_period_end || null,
+      last_failure_reason: sub.last_failure_reason || '',
+      next_schedule_date: sub.next_schedule_date || sub.next_charge_date || null,
+      next_charge_date: sub.next_charge_date || sub.next_schedule_date || null,
+      trial_end: sub.trial_end || null,
+      trial_activated_at: sub.trial_activated_at || null,
+      cancelled_at: sub.cancelled_at || null,
+      plan: sub.plan || {},
+      customer: sub.customer || {},
+      can_cancel: !['CANCELLED', 'EXPIRED', 'COMPLETED', 'LINK_EXPIRED'].includes(sub.status)
+    });
+  } catch (err) {
+    console.error('[cashfree-status]', err.message);
+    return res.status(500).json({ ok: false, error: 'Could not read subscription status.' });
+  }
+});
+
+// Shared cancellation handler
+async function handleCancelSubscription(req, res) {
+  res.set('Cache-Control', 'no-store');
+  const subscriptionId = String(req.params.subscriptionId || req.body?.subscription_id || '').trim();
+  const token = String(req.body?.token || req.query.token || '').trim();
+  const providedEmail = String(req.body?.email || '').trim().toLowerCase();
+  const reason = String(req.body?.reason || 'Cancelled by host').trim().slice(0, 250);
+
+  if (!subscriptionId) {
+    return res.status(400).json({ ok: false, error: 'Missing subscription_id' });
+  }
+
+  const sub = await subscriptionStore.getSubscription(subscriptionId);
+  if (!sub) {
+    return res.status(404).json({ ok: false, error: 'Subscription not found.' });
+  }
+
+  let authorized = verifyManageToken(subscriptionId, token);
+  if (!authorized && providedEmail && sub.customer?.email && providedEmail === String(sub.customer.email).toLowerCase()) {
+    authorized = true;
+  }
+  if (!authorized && req.headers.authorization?.startsWith('Bearer ')) {
+    try {
+      await new Promise((resolve, reject) => verifyAdminToken(req, { status: () => ({ json: () => reject(new Error('forbidden')) }) }, resolve));
+      authorized = true;
+    } catch (_) {}
+  }
+  if (!authorized) {
+    return res.status(403).json({ ok: false, error: 'Unauthorized to cancel this subscription.' });
+  }
+
+  if (sub.status === 'CANCELLED') {
+    return res.json({ ok: true, already_cancelled: true, subscription: sub });
+  }
+
+  // Call Cashfree Cancel API when configured and not merely INITIALIZED
+  let cashfreeCancelled = false;
+  if (cashfreeService.isCashfreeConfigured()) {
+    try {
+      await cashfreeService.cancelCashfreeSubscription(subscriptionId);
+      cashfreeCancelled = true;
+    } catch (err) {
+      const msg = String(err.message || '').toLowerCase();
+      // Proceed gracefully if Cashfree reports already cancelled / initialized / non-cancellable state
+      if (msg.includes('already') || msg.includes('cancel') || sub.status === 'INITIALIZED' || sub.status === 'AUTH_FAILED') {
+        console.warn('[cashfree-cancel] non-fatal notice:', err.message);
+      } else {
+        return res.status(502).json({ ok: false, error: 'Cashfree cancellation failed: ' + err.message });
+      }
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const updated = await subscriptionStore.upsertSubscription(subscriptionId, {
+    status: 'CANCELLED',
+    trial_active: false,
+    paid_active: false,
+    access_active: false,
+    grace_active: false,
+    cancelled_at: nowIso,
+    cancel_reason: reason,
+    cashfree_cancel_confirmed: cashfreeCancelled
+  });
+
+  await linkCashfreeSubscriptionUser(updated);
+
+  try {
+    await db.collection('bellaPayments').doc(`cf_${subscriptionId}`).set({
+      gateway: 'cashfree',
+      status: 'cancelled',
+      reason,
+      receivedAt: nowIso
+    }, { merge: true });
+  } catch (_) {}
+
+  subscriptionEmailNotifier.sendSubscriptionCancelledEmail(updated).catch(() => {});
+
+  return res.json({
+    ok: true,
+    subscription_id: updated.subscription_id,
+    status: updated.status,
+    cancelled_at: updated.cancelled_at
+  });
+}
+
+app.post('/api/bella/subscriptions/:subscriptionId/cancel', handleCancelSubscription);
+app.post('/api/bella/subscriptions/cancel', handleCancelSubscription);
+
+// Lifecycle sweep: sends Day-5 trial reminders (2 days left) & transitions expired 3-day grace periods
+async function runSubscriptionLifecycleSweep() {
+  const subs = await subscriptionStore.listSubscriptions({ limit: 500 });
+  const nowMs = Date.now();
+  const results = { checked: subs.length, day5_sent: 0, suspended: 0 };
+
+  for (const sub of subs) {
+    // 1. Evaluate expired grace periods
+    const evaluated = subscriptionStore.evaluateGraceState(sub);
+    if (evaluated.status !== sub.status || evaluated.access_active !== sub.access_active) {
+      await subscriptionStore.upsertSubscription(sub.subscription_id, evaluated);
+      if (evaluated.status === 'SUSPENDED') results.suspended++;
+    }
+
+    // 2. Day 5 reminder: ACTIVE trial with <= 2.5 days (60 hours) left and > 0 left, not yet sent
+    if (evaluated.status === 'ACTIVE' && evaluated.trial_active && !evaluated.day5_reminder_sent_at) {
+      const trialEndMs = Date.parse(evaluated.trial_end || evaluated.next_schedule_date || evaluated.next_charge_date || '');
+      if (!isNaN(trialEndMs)) {
+        const msRemaining = trialEndMs - nowMs;
+        if (msRemaining > 0 && msRemaining <= 2.5 * 24 * 60 * 60 * 1000) {
+          const emailRes = await subscriptionEmailNotifier.sendDay5ReminderEmail(evaluated);
+          if (emailRes && emailRes.ok) {
+            await subscriptionStore.upsertSubscription(evaluated.subscription_id, {
+              day5_reminder_sent_at: new Date().toISOString()
+            });
+            results.day5_sent++;
+          }
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+// POST /api/bella/subscriptions/run-reminders (Admin OR CRON_SECRET header)
+app.post('/api/bella/subscriptions/run-reminders', async (req, res) => {
+  const cronSecret = process.env.CRON_SECRET;
+  const providedCron = req.headers['x-cron-secret'];
+  const isCronAuth = Boolean(cronSecret && providedCron && providedCron === cronSecret);
+
+  if (!isCronAuth) {
+    try {
+      await new Promise((resolve, reject) => {
+        verifyAdminToken(req, { status: (code) => ({ json: (body) => reject({ code, body }) }) }, resolve);
+      });
+    } catch (authErr) {
+      return res.status(authErr.code || 401).json(authErr.body || { error: 'Unauthorized' });
+    }
+  }
+
+  try {
+    const summary = await runSubscriptionLifecycleSweep();
+    return res.json({ ok: true, ...summary });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// GET /api/admin/bella/subscriptions (Admin-authenticated list of Cashfree trial & paid subscriptions)
+app.get('/api/admin/bella/subscriptions', verifyAdminToken, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const status = String(req.query.status || 'all');
+    const items = await subscriptionStore.listSubscriptions({ status, limit: 250 });
+    return res.json({
+      ok: true,
+      cashfree_configured: cashfreeService.isCashfreeConfigured(),
+      cashfree_mode: cashfreeService.getCashfreeMode(),
+      subscriptions: items
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Run subscription Day-5 reminder & grace-period sweep every 15 minutes
+setInterval(() => {
+  runSubscriptionLifecycleSweep().catch((err) => {
+    console.warn('[subscription-lifecycle] sweep error:', err.message);
+  });
+}, 15 * 60 * 1000).unref();
 
 // Cloud SQL connection pool (Object Method) with lazy on-demand connection
 let sqlPool = null;

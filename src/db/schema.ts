@@ -39,6 +39,27 @@ export const inquiries = pgTable('inquiries', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
+// Define the 'bella_subscriptions' table (Cashfree 7-day trial & recurring subscriptions)
+export const bellaSubscriptions = pgTable('bella_subscriptions', {
+  id: serial('id').primaryKey(),
+  subscriptionId: text('subscription_id').notNull().unique(),
+  cfSubscriptionId: text('cf_subscription_id'),
+  planId: text('plan_id').notNull(),
+  planName: text('plan_name').notNull(),
+  planAmount: integer('plan_amount').notNull(),
+  customerName: text('customer_name').notNull(),
+  customerEmail: text('customer_email').notNull(),
+  customerPhone: text('customer_phone').notNull(),
+  trialEnd: timestamp('trial_end'),
+  status: text('status').notNull().default('INITIALIZED'),
+  nextChargeDate: timestamp('next_charge_date'),
+  gracePeriodEnd: timestamp('grace_period_end'),
+  trialActive: integer('trial_active').notNull().default(0),
+  accessActive: integer('access_active').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
 // Define relationships for 'users'
 export const usersRelations = relations(users, ({ many }) => ({
   applications: many(applications),
