@@ -1529,6 +1529,9 @@ function saveLocalStore() {
 }
 
 async function saveVisitorDoc(visitorUuid, data) {
+  if (!/^[A-Za-z0-9_-]{4,100}$/.test(String(visitorUuid || ''))) {
+    throw new Error('Invalid visitor identifier');
+  }
   let targetUuid = visitorUuid;
   // If data has mobile_e164 or email, check if an existing visitor doc has the same mobile_e164 or email
   if (data && (data.mobile_e164 || data.email)) {
@@ -2066,7 +2069,10 @@ app.post('/api/free-audit/step-complete', async (req, res) => {
 app.patch('/api/free-audit/visitor/:id', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
-    const id = req.params.id;
+    const id = String(req.params.id || '').trim();
+    if (!/^[A-Za-z0-9_-]{4,100}$/.test(id)) {
+      return res.status(400).json({ error: 'Invalid visitor identifier' });
+    }
     const patch = req.body || {};
     patch.updated_at = new Date().toISOString();
     patch.last_seen_at = patch.updated_at;
@@ -2967,14 +2973,29 @@ app.get('/api/bella/receipt', async (req, res) => {
 // ===== Cashfree Subscriptions API (Bella 7-Day Free Trial) =====
 
 function resolvePublicBaseUrl(req) {
+  const fallbackBase = (process.env.APP_URL || process.env.APP_BASE_URL || 'https://redflaghomes.in').replace(/\/+$/, '');
   if (process.env.CASHFREE_RETURN_BASE_URL) {
     return String(process.env.CASHFREE_RETURN_BASE_URL).replace(/\/+$/, '');
   }
   const protoHeader = req.headers['x-forwarded-proto'];
-  const proto = protoHeader ? String(protoHeader).split(',')[0].trim() : req.protocol || 'https';
-  const host = req.get('host');
-  if (host) return `${proto}://${host}`;
-  return (process.env.APP_BASE_URL || 'https://redflaghomes.in').replace(/\/+$/, '');
+  const rawProto = (protoHeader ? String(protoHeader).split(',')[0].trim() : req.protocol || 'https').toLowerCase();
+  const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
+  const rawHost = String(req.get('host') || '').trim().toLowerCase();
+  let fallbackHost = '';
+  try { fallbackHost = new URL(fallbackBase).host.toLowerCase(); } catch (_) {}
+  const isTrustedHost = Boolean(
+    rawHost &&
+    (rawHost === 'redflaghomes.in' ||
+      rawHost === 'www.redflaghomes.in' ||
+      rawHost === 'localhost' ||
+      rawHost === 'localhost:3000' ||
+      rawHost === '127.0.0.1' ||
+      rawHost === '127.0.0.1:3000' ||
+      (fallbackHost && rawHost === fallbackHost) ||
+      /^[a-z0-9-]+\.(?:[a-z0-9-]+\.)*run\.app(?::\d+)?$/.test(rawHost))
+  );
+  if (isTrustedHost) return `${proto}://${rawHost}`;
+  return fallbackBase;
 }
 
 // POST /api/bella/subscriptions/create
@@ -3119,8 +3140,8 @@ app.get('/api/bella/subscriptions/:subscriptionId/status', async (req, res) => {
   const subscriptionId = String(req.params.subscriptionId || '').trim();
   const token = String(req.query.token || '').trim();
 
-  if (!subscriptionId) {
-    return res.status(400).json({ ok: false, error: 'Missing subscription_id' });
+  if (!subscriptionId || !/^[A-Za-z0-9_-]{4,100}$/.test(subscriptionId)) {
+    return res.status(400).json({ ok: false, error: 'Invalid or missing subscription_id' });
   }
 
   let authorized = verifyManageToken(subscriptionId, token);
@@ -3188,11 +3209,10 @@ async function handleCancelSubscription(req, res) {
   res.set('Cache-Control', 'no-store');
   const subscriptionId = String(req.params.subscriptionId || req.body?.subscription_id || '').trim();
   const token = String(req.body?.token || req.query.token || '').trim();
-  const providedEmail = String(req.body?.email || '').trim().toLowerCase();
   const reason = String(req.body?.reason || 'Cancelled by host').trim().slice(0, 250);
 
-  if (!subscriptionId) {
-    return res.status(400).json({ ok: false, error: 'Missing subscription_id' });
+  if (!subscriptionId || !/^[A-Za-z0-9_-]{4,100}$/.test(subscriptionId)) {
+    return res.status(400).json({ ok: false, error: 'Invalid or missing subscription_id' });
   }
 
   const sub = await subscriptionStore.getSubscription(subscriptionId);
@@ -3201,14 +3221,20 @@ async function handleCancelSubscription(req, res) {
   }
 
   let authorized = verifyManageToken(subscriptionId, token);
-  if (!authorized && providedEmail && sub.customer?.email && providedEmail === String(sub.customer.email).toLowerCase()) {
-    authorized = true;
-  }
   if (!authorized && req.headers.authorization?.startsWith('Bearer ')) {
+    const bearer = req.headers.authorization.split('Bearer ')[1];
     try {
       await new Promise((resolve, reject) => verifyAdminToken(req, { status: () => ({ json: () => reject(new Error('forbidden')) }) }, resolve));
       authorized = true;
-    } catch (_) {}
+    } catch (_) {
+      try {
+        const decoded = await adminAuth.verifyIdToken(bearer);
+        if (decoded && decoded.email_verified === true && decoded.email && sub.customer?.email &&
+            decoded.email.toLowerCase() === String(sub.customer.email).toLowerCase()) {
+          authorized = true;
+        }
+      } catch (_) {}
+    }
   }
   if (!authorized) {
     return res.status(403).json({ ok: false, error: 'Unauthorized to cancel this subscription.' });
@@ -3413,11 +3439,12 @@ async function verifyAdminToken(req, res, next) {
         const vData = await vRes.json();
         if (vData.users && vData.users[0]) {
           const u = vData.users[0];
+          const hasPasswordProvider = Array.isArray(u.providerUserInfo) && u.providerUserInfo.some(p => p.providerId === 'password');
           decodedToken = {
             uid: u.localId,
             email: u.email,
-            email_verified: u.emailVerified !== false,
-            firebase: { sign_in_provider: 'password' }
+            email_verified: u.emailVerified === true,
+            firebase: { sign_in_provider: hasPasswordProvider ? 'password' : (u.providerUserInfo?.[0]?.providerId || 'unknown') }
           };
         }
       }
@@ -3978,7 +4005,7 @@ Writing rules for the model:
 });
 
 // Weekly journal reader engagement and heatmap analytics: GET /api/admin/journal-engagement
-app.get('/api/admin/journal-engagement', async (req, res) => {
+app.get('/api/admin/journal-engagement', verifyAdminToken, async (req, res) => {
   const { storyId, metric = 'all', range = '30' } = req.query;
 
   // Base 7-day x 24-hour distribution curve reflecting real reader engagement

@@ -29,8 +29,8 @@ service cloud.firestore {
     match /subscription_webhook_events/{id} { allow read, write: if isRfAdmin(); }
     match /subscription_email_logs/{id} { allow read, write: if isRfAdmin(); }
     match /leads/{id} { 
-      allow read, create: if true;
-      allow update, delete: if isRfAdmin();
+      allow create: if request.resource.data is map && request.resource.data.size() <= 30;
+      allow read, update, delete: if isRfAdmin();
     }
 
     // Free Audit Visitors & Events: Public can create & update their audit progress; Admins have full access

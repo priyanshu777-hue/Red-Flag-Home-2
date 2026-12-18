@@ -21,6 +21,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&display=swap" rel="stylesheet">
+<script src="https://sdk.cashfree.com/js/v3/cashfree.js" defer></script>
 <style>
   /* Layout: a pinned sand-coloured story hero (Bella rides a colour-changing chameleon), then alternating paper, sand and black bands, content capped at 1160px. */
   :root {
@@ -966,11 +967,11 @@
   .assure svg { width: 16px; height: 16px; color: #8A6A35; }
 
   /* Pre-checkout rapid-fire questions */
-  .qf { border: 0; padding: 0; margin: auto; width: min(560px, calc(100% - 32px)); max-height: calc(100% - 32px); border-radius: 24px; background: var(--ink-2); color: var(--cream); box-shadow: 0 40px 100px -30px rgba(0,0,0,.9); overflow: hidden; }
+  .qf { border: 0; padding: 0; margin: auto; width: min(560px, calc(100% - 32px)); max-height: calc(100% - 32px); border-radius: 24px; background: var(--ink-2); color: var(--cream); box-shadow: 0 40px 100px -30px rgba(0,0,0,.9); overflow-y: auto; overflow-x: hidden; }
   .qf::backdrop { background: rgba(5,4,6,.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
   .qf[open] { animation: qf-in .35s var(--ease); }
   @keyframes qf-in { from { opacity: 0; transform: translateY(16px) scale(.98); } to { opacity: 1; transform: none; } }
-  .qf-inner { display: grid; gap: 22px; padding: clamp(22px, 4vw, 34px); }
+  .qf-inner { display: grid; gap: 18px; padding: clamp(20px, 3.6vw, 32px); }
   .qf-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .qf-plan { font-size: .82rem; color: var(--gold); letter-spacing: .04em; }
   .qf-close { width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(244,239,232,.16); background: transparent; color: var(--cream); font-size: 1.3rem; line-height: 1; cursor: pointer; flex: none; }
@@ -1026,6 +1027,38 @@
   .r-row b { color: var(--ink); font-variant-numeric: tabular-nums; }
   .r-total { border-top: 1px dashed rgba(11,10,12,.25); padding-top: 7px; font-size: .95rem; }
   .r-foot { font-size: .72rem; color: #7A7068; text-align: center; padding-top: 4px; }
+  .qf-trialbill {
+    position: relative;
+    padding: 14px 16px 12px;
+    border-radius: 14px;
+    background: #FFFDF8;
+    color: var(--ink);
+    display: grid;
+    gap: 6px;
+    font-size: .82rem;
+    border-top: 4px solid var(--gold);
+    box-shadow: 0 14px 30px -14px rgba(0,0,0,.7);
+    margin-bottom: 4px;
+  }
+  .qf-trialbill .r-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: .95rem;
+    padding-bottom: 6px;
+  }
+  .qf-trialbill .r-tag {
+    font-family: var(--font-body);
+    font-size: .7rem;
+    font-weight: 700;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: #8A6A35;
+    white-space: nowrap;
+  }
+  .qf-trialbill .r-total { padding-top: 6px; font-size: .92rem; }
+  .qf-trialbill .r-foot { padding-top: 2px; }
   @media (prefers-reduced-motion: reduce) { .receipt { animation: none; } }
   .qf-safe { font-size: .78rem; color: var(--mute-on-ink); text-align: center; display: flex; align-items: center; justify-content: center; gap: 6px; }
   .qf-safe svg { width: 14px; height: 14px; color: var(--gold); }
@@ -2650,8 +2683,8 @@ dialog[open] ~ .rf-fixed-cta,
             <p class="sub js-sub">Billed monthly</p>
             <ul class="chips"><li>1 listing</li><li>50+ languages</li><li>bnb support</li><li class="perk js-perk"><span class="js-perk-text">bnb claims for you</span></li></ul>
             <div class="cta-stack cta-stack--block">
-            <a class="pbtn js-buy" href="https://payments.cashfree.com/forms/Bella" target="_blank" rel="noopener">Start 7-day free trial</a>
-            <p class="trial-note js-trial-note" style="margin:0; font-size:0.75rem; color:rgba(255,255,255,0.68); text-align:center; line-height:1.35;">₹1 authorisation today · First charge after 7 days · Cancel anytime</p>
+            <a class="pbtn js-buy" href="#pricing">Start 7-day free trial</a>
+            <p class="trial-note js-trial-note" style="margin:0; font-size:0.75rem; color:rgba(255,255,255,0.68); text-align:center; line-height:1.35;">₹1 today · First charge ₹999 after 7 days · Cancel anytime</p>
             <button type="button" class="demo-trigger-link js-open-demo"><span class="play-icon"><svg viewBox="0 0 24 24"><polygon points="8,5 19,12 8,19"/></svg></span>or try a free demo</button>
           </div>
           </div>
@@ -2677,8 +2710,8 @@ dialog[open] ~ .rf-fixed-cta,
             <p class="sub js-sub">Billed monthly</p>
             <ul class="chips"><li>Up to 3 listings</li><li>Per-listing pricing</li><li>bnb support</li><li class="perk js-perk"><span class="js-perk-text">bnb claims for you</span></li></ul>
             <div class="cta-stack cta-stack--block">
-            <a class="pbtn js-buy" href="https://payments.cashfree.com/forms/Bella" target="_blank" rel="noopener">Start 7-day free trial</a>
-            <p class="trial-note js-trial-note" style="margin:0; font-size:0.75rem; color:rgba(255,255,255,0.68); text-align:center; line-height:1.35;">₹1 authorisation today · First charge after 7 days · Cancel anytime</p>
+            <a class="pbtn js-buy" href="#pricing">Start 7-day free trial</a>
+            <p class="trial-note js-trial-note" style="margin:0; font-size:0.75rem; color:rgba(255,255,255,0.68); text-align:center; line-height:1.35;">₹1 today · First charge ₹1,699 after 7 days · Cancel anytime</p>
             <button type="button" class="demo-trigger-link js-open-demo"><span class="play-icon"><svg viewBox="0 0 24 24"><polygon points="8,5 19,12 8,19"/></svg></span>or try a free demo</button>
           </div>
           </div>
@@ -2704,8 +2737,8 @@ dialog[open] ~ .rf-fixed-cta,
             <p class="sub js-sub">Billed monthly</p>
             <ul class="chips"><li>Up to 5 listings</li><li>Priority support</li><li>Full audits</li><li class="perk js-perk"><span class="js-perk-text">bnb claims for you</span></li></ul>
             <div class="cta-stack cta-stack--block">
-            <a class="pbtn js-buy" href="https://payments.cashfree.com/forms/Bella" target="_blank" rel="noopener">Start 7-day free trial</a>
-            <p class="trial-note js-trial-note" style="margin:0; font-size:0.75rem; color:rgba(255,255,255,0.68); text-align:center; line-height:1.35;">₹1 authorisation today · First charge after 7 days · Cancel anytime</p>
+            <a class="pbtn js-buy" href="#pricing">Start 7-day free trial</a>
+            <p class="trial-note js-trial-note" style="margin:0; font-size:0.75rem; color:rgba(255,255,255,0.68); text-align:center; line-height:1.35;">₹1 today · First charge ₹2,499 after 7 days · Cancel anytime</p>
             <button type="button" class="demo-trigger-link js-open-demo"><span class="play-icon"><svg viewBox="0 0 24 24"><polygon points="8,5 19,12 8,19"/></svg></span>or try a free demo</button>
           </div>
           </div>
@@ -3019,7 +3052,7 @@ dialog[open] ~ .rf-fixed-cta,
   var LEAD_ENDPOINT = '/api/leads'; // saves the lead to the admin panel (Leads)
 
   // Checkout links per plan, currency and billing period.
-  // USD = Stripe Payment Links. INR = Cashfree Subscription Form. An empty link falls back to WhatsApp.
+  // USD = Stripe Payment Links. INR monthly = Cashfree Subscriptions API (7-day trial). An empty link falls back to WhatsApp.
   var LINKS = {
     USD: {
       monthly: {
@@ -3035,9 +3068,9 @@ dialog[open] ~ .rf-fixed-cta,
     },
     INR: {
       monthly: {
-        solo:   'https://payments.cashfree.com/forms/Bella',
-        growth: 'https://payments.cashfree.com/forms/Bella',
-        pro:    'https://payments.cashfree.com/forms/Bella'
+        solo:   '',
+        growth: '',
+        pro:    ''
       },
       yearly: {
         solo:   '',
@@ -3198,17 +3231,24 @@ dialog[open] ~ .rf-fixed-cta,
         sub.textContent = 'Billed monthly · cancel anytime';
       }
       var btn = card.querySelector('.js-buy');
-      var link = LINKS[payCurrency()][per][id];
-      btn.href = link || waUrl('Hi, I want Bella ' + PLAN_NAMES[id] + ' (' + per + ', ' + cur + ').');
-      btn.setAttribute('target', '_blank');
-      btn.setAttribute('rel', 'noopener');
+      var isCfTrial = payCurrency() === 'INR' && per === 'monthly';
+      if (isCfTrial) {
+        btn.href = '#pricing';
+        btn.removeAttribute('target');
+        btn.removeAttribute('rel');
+      } else {
+        var link = LINKS[payCurrency()][per][id];
+        btn.href = link || waUrl('Hi, I want Bella ' + PLAN_NAMES[id] + ' (' + per + ', ' + cur + ').');
+        btn.setAttribute('target', '_blank');
+        btn.setAttribute('rel', 'noopener');
+      }
 
       var trialNote = card.querySelector('.js-trial-note');
       if (per === 'monthly') {
         btn.textContent = 'Start 7-day free trial';
         if (trialNote) {
           trialNote.textContent = payCurrency() === 'INR'
-            ? '₹1 authorisation today · First charge after 7 days · Cancel anytime'
+            ? ('₹1 today · First charge ' + fmt('INR', P.monthly[id]) + ' after 7 days · Cancel anytime')
             : '7 days free, then regular price. Cancel anytime.';
           trialNote.hidden = false;
           trialNote.style.display = '';
@@ -3291,13 +3331,41 @@ dialog[open] ~ .rf-fixed-cta,
       return link;
     }
     function header() {
-      planEl.textContent = 'Bella ' + PLAN_NAMES[plan] + ' · ' + (state.period === 'monthly' ? 'Monthly' : 'Yearly') + ' · ' + priceText();
+      planEl.textContent = state.period === 'monthly'
+        ? ('Bella ' + PLAN_NAMES[plan] + ' · 7-Day Free Trial · ' + priceText())
+        : ('Bella ' + PLAN_NAMES[plan] + ' · Yearly · ' + priceText());
     }
     function el(tag, attrs, text) {
       var n = document.createElement(tag);
       if (attrs) Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); });
       if (text != null) n.textContent = text;
       return n;
+    }
+    function buildTrialBill() {
+      var isInr = payCurrency() === 'INR';
+      var capLabel = CAP[plan] === 1 ? '1 listing' : ('Up to ' + CAP[plan] + ' listings');
+      var amtLabel = isInr ? fmt('INR', PRICES.INR.monthly[plan]) : priceText();
+      var bill = el('div', { 'class': 'qf-trialbill', role: 'region', 'aria-label': '7-day trial bill summary' });
+      var head = el('div', { 'class': 'r-head' });
+      head.appendChild(el('span', null, 'Trial Bill · Bella ' + PLAN_NAMES[plan]));
+      head.appendChild(el('span', { 'class': 'r-tag' }, '7 Days Free'));
+      bill.appendChild(head);
+      [
+        ['Plan', 'Bella ' + PLAN_NAMES[plan] + ' (' + capLabel + ')'],
+        ['Free trial', '7 days'],
+        ['After 7 days', amtLabel + '/mo'],
+        ['Due today', isInr ? '₹1 (authorisation)' : fmt(payCurrency(), 0)]
+      ].forEach(function (row, k) {
+        var r = el('div', { 'class': k === 3 ? 'r-row r-total' : 'r-row' });
+        r.appendChild(el('span', null, row[0]));
+        r.appendChild(el('b', null, row[1]));
+        bill.appendChild(r);
+      });
+      bill.appendChild(el('div', { 'class': 'r-foot' },
+        isInr
+          ? ('₹1 today · First charge ' + amtLabel + ' after 7 days · Cancel anytime')
+          : 'No charge for 7 days · Cancel anytime'));
+      return bill;
     }
 
     function render() {
@@ -3310,6 +3378,9 @@ dialog[open] ~ .rf-fixed-cta,
       body.innerHTML = '';
       var wrap = el('div', { 'class': 'qf-step' + (shown !== idx ? ' enter' : '') });
       shown = idx;
+      if (idx === 0 && state.period === 'monthly') {
+        wrap.appendChild(buildTrialBill());
+      }
       if (st.type === 'choice') {
         var fs = el('fieldset');
         fs.appendChild(el('legend', null, st.label()));
@@ -3404,42 +3475,233 @@ dialog[open] ~ .rf-fixed-cta,
     });
     // After the last answer: save it, then go straight to the payment page.
     function framed() { try { return window.self !== window.top; } catch (e) { return true; } }
+    var cfSessionState = null;
+
+    function fmtIstCharge(iso) {
+      if (!iso) return 'In 7 days';
+      var d = new Date(iso);
+      if (isNaN(d.getTime())) return String(iso);
+      try {
+        return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) + ' IST';
+      } catch (e) {
+        return d.toISOString();
+      }
+    }
+
+    function ensureCashfreeSdk() {
+      return new Promise(function (resolve, reject) {
+        if (typeof window.Cashfree === 'function') return resolve(window.Cashfree);
+        var existing = document.querySelector('script[src*="sdk.cashfree.com/js/v3/cashfree.js"]');
+        if (existing) {
+          existing.addEventListener('load', function () {
+            if (typeof window.Cashfree === 'function') resolve(window.Cashfree);
+            else reject(new Error('Cashfree SDK unavailable'));
+          });
+          existing.addEventListener('error', function () { reject(new Error('Failed to load Cashfree SDK')); });
+          setTimeout(function () {
+            if (typeof window.Cashfree === 'function') resolve(window.Cashfree);
+          }, 1200);
+          return;
+        }
+        var s = document.createElement('script');
+        s.src = 'https://sdk.cashfree.com/js/v3/cashfree.js';
+        s.async = true;
+        s.onload = function () {
+          if (typeof window.Cashfree === 'function') resolve(window.Cashfree);
+          else reject(new Error('Cashfree SDK failed to initialize'));
+        };
+        s.onerror = function () { reject(new Error('Could not load Cashfree checkout SDK')); };
+        document.head.appendChild(s);
+      });
+    }
+
+    function launchCashfreeCheckout(cfState) {
+      ensureCashfreeSdk().then(function (CashfreeCtor) {
+        var cf = CashfreeCtor({ mode: cfState.cashfree_mode === 'production' ? 'production' : 'sandbox' });
+        var target = framed() ? '_modal' : '_self';
+        if (typeof cf.subscriptionsCheckout !== 'function') {
+          throw new Error('Cashfree subscriptionsCheckout is not available in this SDK version.');
+        }
+        return cf.subscriptionsCheckout({
+          subsSessionId: cfState.subscription_session_id,
+          redirectTarget: target
+        }).then(function (res) {
+          if (res && res.error) {
+            cfState.error = res.error.message || 'Cashfree checkout was cancelled or could not open.';
+            renderRedirect();
+          }
+        });
+      }).catch(function (err) {
+        cfState.error = err.message || 'Could not open Cashfree hosted checkout.';
+        renderRedirect();
+      });
+    }
+
+    function isCashfreeTrialFlow() {
+      return payCurrency() === 'INR' && state.period === 'monthly';
+    }
+
     function goPay() {
       redirecting = true;
       sendLead(lead('checkout'));
       // Remember this checkout: the thank-you page uses it for the bill, and the Bella page offers "Try again" if they come back unpaid.
       try { localStorage.setItem('bella_pending', JSON.stringify({ plan: plan, period: state.period, currency: payCurrency(), name: (data.name || '').trim(), email: (data.email || '').trim(), phone: (data.phone || '').trim(), listings: data.listings || '', at: Date.now() })); } catch (e) {}
-      render();
       clearTimeout(redirectTimer);
+
+      if (isCashfreeTrialFlow()) {
+        cfSessionState = { loading: true, error: '', subscription_id: '', subscription_session_id: '', next_schedule_date: '', cashfree_mode: 'sandbox' };
+        render();
+        fetch('/api/bella/subscriptions/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            plan: plan,
+            name: (data.name || '').trim(),
+            email: (data.email || '').trim(),
+            phone: (data.phone || '').trim(),
+            city: (data.city || '').trim(),
+            listings: data.listings || '1'
+          })
+        }).then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (j) {
+            return { ok: res.ok, json: j };
+          });
+        }).then(function (r) {
+          if (!r.ok || !r.json || !r.json.ok || !r.json.subscription_session_id) {
+            cfSessionState.loading = false;
+            cfSessionState.error = (r.json && r.json.error) || 'Could not start Cashfree 7-day free trial checkout right now.';
+            render();
+            return;
+          }
+          var j = r.json;
+          cfSessionState = {
+            loading: false,
+            error: '',
+            subscription_id: j.subscription_id,
+            subscription_session_id: j.subscription_session_id,
+            next_schedule_date: j.next_schedule_date || j.next_charge_date || j.trial_end || '',
+            cashfree_mode: j.cashfree_mode || 'sandbox',
+            manage_token: j.manage_token || ''
+          };
+          try {
+            localStorage.setItem('bella_cf_pending', JSON.stringify({
+              subscription_id: j.subscription_id,
+              manage_token: j.manage_token,
+              plan: plan,
+              amount: PRICES.INR.monthly[plan],
+              next_schedule_date: cfSessionState.next_schedule_date,
+              at: Date.now()
+            }));
+          } catch (e) {}
+          render();
+          launchCashfreeCheckout(cfSessionState);
+        }).catch(function (err) {
+          cfSessionState.loading = false;
+          cfSessionState.error = err.message || 'Network error while creating trial subscription.';
+          render();
+        });
+        return;
+      }
+
+      cfSessionState = null;
+      render();
       redirectTimer = setTimeout(function () {
         var link = payLink();
         if (!framed()) { window.location.assign(link); return; }
         try { window.open(link, '_blank', 'noopener'); } catch (e) {}
       }, reduceMotion ? 900 : 2000);
     }
+
     function renderRedirect() {
       header();
       bar.style.width = '100%';
-      count.textContent = 'All done';
+      count.textContent = isCashfreeTrialFlow() ? 'Checkout · 7-day free trial' : 'All done';
       backBtn.style.visibility = 'visible';
       nextBtn.hidden = true;
       body.innerHTML = '';
       var wrap = el('div', { 'class': 'qf-step enter qf-done', role: 'status' });
       var slot = el('div', { 'class': 'receipt-slot', 'aria-hidden': 'true' });
       var rc = el('div', { 'class': 'receipt' });
-      [['Bella by Red Flag Homes', ''], ['Plan', 'Bella ' + PLAN_NAMES[plan]], ['Billing', state.period === 'monthly' ? 'Monthly' : 'Yearly'], ['Listings', data.listings || '1'], ['Commission', 'None'], ['Total', priceText()]].forEach(function (row, k) {
+      var isTrial = state.period === 'monthly';
+      var isInr = payCurrency() === 'INR';
+      var amtLabel = isInr ? fmt('INR', PRICES.INR.monthly[plan]) : priceText();
+      var firstChargeLabel = (cfSessionState && cfSessionState.next_schedule_date)
+        ? fmtIstCharge(cfSessionState.next_schedule_date)
+        : 'After 7 days';
+      var rows = isTrial
+        ? [
+            ['Bella · 7-Day Trial Bill', ''],
+            ['Plan', 'Bella ' + PLAN_NAMES[plan]],
+            ['Free trial', '7 days'],
+            ['First charge date', firstChargeLabel],
+            ['First charge', amtLabel + '/mo'],
+            ['Due today', isInr ? '₹1 (auth)' : fmt(payCurrency(), 0)]
+          ]
+        : [
+            ['Bella by Red Flag Homes', ''],
+            ['Plan', 'Bella ' + PLAN_NAMES[plan]],
+            ['Billing', 'Yearly'],
+            ['Listings', data.listings || '1'],
+            ['Commission', 'None'],
+            ['Total', priceText()]
+          ];
+      rows.forEach(function (row, k) {
         var r = el('div', { 'class': k === 0 ? 'r-head' : (k === 5 ? 'r-row r-total' : 'r-row') });
         r.appendChild(el('span', null, row[0])); if (row[1]) r.appendChild(el('b', null, row[1])); rc.appendChild(r);
       });
-      rc.appendChild(el('div', { 'class': 'r-foot' }, 'Cancel anytime \u00b7 Setup guide by email'));
+      rc.appendChild(el('div', { 'class': 'r-foot' },
+        isTrial && isInr
+          ? ('₹1 today · First charge ' + amtLabel + ' after 7 days · Cancel anytime')
+          : 'Cancel anytime · Setup guide by email'));
       slot.appendChild(el('span', { 'class': 'receipt-mouth' })); slot.appendChild(rc);
       wrap.appendChild(slot);
-      wrap.appendChild(el('h3', null, 'Thanks, ' + first(data.name) + '! Printing your plan\u2026'));
-      wrap.appendChild(el('p', { 'class': 'qf-help' }, 'Bella ' + PLAN_NAMES[plan] + ' \u00b7 ' + (state.period === 'monthly' ? 'Monthly' : 'Yearly') + ' \u00b7 ' + priceText() + '. Taking you to secure payment. Your setup guide will be emailed to ' + (data.email || 'you') + '.'));
-      var p = el('p', { 'class': 'qf-fallback' }, 'Not redirected automatically? ');
-      var a = el('a', { href: payLink(), target: framed() ? '_blank' : '_self', rel: 'noopener' }, 'Tap here to pay');
-      p.appendChild(a);
-      wrap.appendChild(p);
+
+      if (isCashfreeTrialFlow()) {
+        var cfSt = cfSessionState || {};
+        if (cfSt.loading) {
+          wrap.appendChild(el('div', { 'class': 'qf-spin', 'aria-hidden': 'true' }));
+          wrap.appendChild(el('h3', null, 'Setting up your 7-day trial, ' + first(data.name) + '\u2026'));
+          wrap.appendChild(el('p', { 'class': 'qf-help' }, '₹1 today · First charge ' + amtLabel + ' after 7 days · Cancel anytime'));
+        } else if (cfSt.error) {
+          wrap.appendChild(el('h3', null, 'Could not open Cashfree checkout'));
+          wrap.appendChild(el('p', { 'class': 'qf-err' }, cfSt.error));
+          wrap.appendChild(el('p', { 'class': 'qf-help' }, '₹1 today · First charge ' + amtLabel + ' after 7 days · Cancel anytime'));
+          var retryActs = el('div', { 'class': 'lang-row', style: 'justify-content:center' });
+          if (cfSt.subscription_session_id) {
+            var retryBtn = el('button', { type: 'button', 'class': 'btn btn--red' }, 'Open Cashfree checkout');
+            retryBtn.addEventListener('click', function () {
+              cfSt.error = '';
+              renderRedirect();
+              launchCashfreeCheckout(cfSt);
+            });
+            retryActs.appendChild(retryBtn);
+          } else {
+            var tryAgainBtn = el('button', { type: 'button', 'class': 'btn btn--red' }, 'Try again');
+            tryAgainBtn.addEventListener('click', function () { goPay(); });
+            retryActs.appendChild(tryAgainBtn);
+          }
+          var waHelp = el('a', { 'class': 'btn btn--ghost', target: '_blank', rel: 'noopener', href: waUrl('Hi, I want to start my Bella ' + PLAN_NAMES[plan] + ' 7-day free trial.') }, 'WhatsApp us');
+          retryActs.appendChild(waHelp);
+          wrap.appendChild(retryActs);
+        } else {
+          wrap.appendChild(el('h3', null, 'Opening Cashfree checkout, ' + first(data.name) + '\u2026'));
+          wrap.appendChild(el('p', { 'class': 'qf-help', style: 'color:var(--cream);font-weight:600' }, '₹1 today · First charge ' + amtLabel + ' after 7 days · Cancel anytime'));
+          wrap.appendChild(el('p', { 'class': 'qf-help' }, 'Scheduled first charge: ' + firstChargeLabel + '. Setup guide will be emailed to ' + (data.email || 'you') + '.'));
+          var openCfBtn = el('button', { type: 'button', 'class': 'btn btn--red' }, 'Continue to Cashfree checkout');
+          openCfBtn.addEventListener('click', function () { launchCashfreeCheckout(cfSt); });
+          wrap.appendChild(openCfBtn);
+        }
+      } else {
+        wrap.appendChild(el('h3', null, 'Thanks, ' + first(data.name) + '! Printing your ' + (isTrial ? 'trial bill' : 'plan') + '\u2026'));
+        wrap.appendChild(el('p', { 'class': 'qf-help' },
+          isTrial
+            ? ('Bella ' + PLAN_NAMES[plan] + ' \u00b7 7-day free trial (' + priceText() + ' after 7 days). Taking you to secure payment. Your setup guide will be emailed to ' + (data.email || 'you') + '.')
+            : ('Bella ' + PLAN_NAMES[plan] + ' \u00b7 Yearly \u00b7 ' + priceText() + '. Taking you to secure payment. Your setup guide will be emailed to ' + (data.email || 'you') + '.')));
+        var p = el('p', { 'class': 'qf-fallback' }, 'Not redirected automatically? ');
+        var a = el('a', { href: payLink(), target: framed() ? '_blank' : '_self', rel: 'noopener' }, 'Tap here to pay');
+        p.appendChild(a);
+        wrap.appendChild(p);
+      }
       body.appendChild(wrap);
     }
     backBtn.addEventListener('click', function () {
@@ -4910,7 +5172,7 @@ dialog[open] ~ .rf-fixed-cta,
     var bellaMsgEl = document.createElement('div');
     bellaMsgEl.className = 'bd-msg bd-msg-bella';
     bellaMsgEl.setAttribute('dir', 'auto');
-    bellaMsgEl.innerHTML = '<div class="bd-bubble">' + escapeHtml(replyText) + '</div><div class="bd-msg-meta">Bella · ' + detectedLang + ' · ' + formatTime() + '</div>';
+    bellaMsgEl.innerHTML = '<div class="bd-bubble">' + escapeHtml(replyText) + '</div><div class="bd-msg-meta">Bella · ' + escapeHtml(detectedLang) + ' · ' + formatTime() + '</div>';
     chatMessages.appendChild(bellaMsgEl);
     chatMessages.scrollTop = chatMessages.scrollHeight;
 

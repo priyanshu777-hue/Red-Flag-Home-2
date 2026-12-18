@@ -1377,6 +1377,18 @@
           d.setTime(d.getTime() + 24 * 60 * 60 * 1000 * days);
           document.cookie = name + "=" + encodeURIComponent(value) + ";path=/;SameSite=Lax;expires=" + d.toUTCString();
         }
+        function escHtml(v) {
+          return String(v == null ? '' : v)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+        }
+        function safeHttpUrl(u) {
+          const raw = String(u || '').trim();
+          return /^https?:\/\//i.test(raw) ? raw : '#';
+        }
 
         // 1. Persistent Visitor UUID (180 days cookie + localStorage)
         let visitorUuid = localStorage.getItem('rf_fa_uuid') || getCookie('rf_fa_uuid');
@@ -1544,9 +1556,9 @@
             }
 
             dropdownEl.innerHTML = predictions.map(p => `
-              <div class="fa-place-item" data-placeid="${p.place_id}" data-desc="${p.description || p.main_text}" data-lat="${p.lat || ''}" data-lng="${p.lng || ''}" data-city="${p.city || ''}" data-country="${p.country || ''}">
-                <div class="fa-place-main">${p.main_text}</div>
-                <div class="fa-place-sec">${p.secondary_text}</div>
+              <div class="fa-place-item" data-placeid="${escHtml(p.place_id)}" data-desc="${escHtml(p.description || p.main_text)}" data-lat="${escHtml(p.lat || '')}" data-lng="${escHtml(p.lng || '')}" data-city="${escHtml(p.city || '')}" data-country="${escHtml(p.country || '')}">
+                <div class="fa-place-main">${escHtml(p.main_text)}</div>
+                <div class="fa-place-sec">${escHtml(p.secondary_text)}</div>
               </div>
             `).join('');
 
@@ -2087,16 +2099,19 @@
           document.getElementById('fa-scen-ann-high').textContent = formatMoney(a.redFlagMonthly.upside * 12, sym);
 
           const tagsContainer = document.getElementById('fa-intel-tags');
-          tagsContainer.innerHTML = (a.nearbyAttractions || []).map(t => `<span class="fa-tag">${t}</span>`).join('');
+          tagsContainer.innerHTML = (a.nearbyAttractions || []).map(t => `<span class="fa-tag">${escHtml(t)}</span>`).join('');
 
           document.getElementById('fa-intel-summary').textContent = a.competitivePositioning || `High demand driven by local attractions in ${data.formData.city}.`;
           document.getElementById('fa-confidence-badge').textContent = a.confidenceScore || 'High';
 
           const citContainer = document.getElementById('fa-citations-list');
           if (a.citations && a.citations.length > 0) {
-            citContainer.innerHTML = a.citations.map(c => `<li><a href="${c.url}" target="_blank" rel="noopener">${c.title || c.url}</a></li>`).join('');
+            citContainer.innerHTML = a.citations.map(c => {
+              const safeUrl = safeHttpUrl(c && c.url);
+              return `<li><a href="${escHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escHtml((c && (c.title || c.url)) || 'Market source')}</a></li>`;
+            }).join('');
           } else {
-            citContainer.innerHTML = `<li><a href="https://redflaghomes.in/journal" target="_blank">Red Flag Homes Market Analytics Engine</a></li>`;
+            citContainer.innerHTML = `<li><a href="https://redflaghomes.in/journal" target="_blank" rel="noopener noreferrer">Red Flag Homes Market Analytics Engine</a></li>`;
           }
         }
 
